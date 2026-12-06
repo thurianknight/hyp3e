@@ -2167,14 +2167,8 @@ export class Hyp3eActor extends Actor {
       return null;
     }
 
-    // Use ammo or consumable item, and return ammo atk/dmg mods if applicable
-    const { ammoMods, ammoUpdated } = await this._consumeAmmoOrItem(rollResponse, item, itemData);
-    if (ammoUpdated) {
-      // If ammo was used, save its id in the item flags
-      const ammo = this.items.get(rollResponse.ammunition);
-      await item.setFlag("hyp3e", "usedAmmoId", ammo.id);
-      // this.sheet.render(false);
-    }
+    const ammo = item.type === "weapon" ? this.items.get(rollResponse.ammunition) : null;
+    const ammoMods = ammo?.system.quantity?.value > 0 ? this._parseItemMod(ammo.name) : {};
 
     // Update dataset with final situational mods and roll mode from dialog
     dataset.sitMod = rollResponse.sitMod;
@@ -2218,6 +2212,8 @@ export class Hyp3eActor extends Actor {
       damageFormulas = this._prepareDamageFormulas(itemData, ammoMods, actorData, target?.actor?.system);
       Hyp3eLogger.info("Hyp3eActor rollAttackOrSpell", `Damage formulas:`, damageFormulas);
     }
+
+    if (item.type === "weapon") await this._consumeAmmoOrItem(item, rollResponse.ammunition);
 
     // Embed damage data in the crit-miss footer so the crit miss handler can offer damage rolls
     let resolvedCritFooter = critFooter;
@@ -3145,44 +3141,25 @@ export class Hyp3eActor extends Actor {
   /** ITEM USAGE AND CONSUMPTION ----------------------*/
 
   /**
-   * Processes dialog results, like consuming ammunition and returning magic ammo modifiers.
-   * @param {object} rollResponse - The data returned from the dialog.
-   * @param {Item|null} item - The item being used.
-   * @param {object|null} itemData - The system data for the item.
-   * @returns {Promise<{ammoMods: object, ammoUpdated: boolean}>} Object containing ammo modifiers and whether ammo was updated.
+   * Spend the selected ammunition or consumable weapon after resolving its roll.
    */
-  async _consumeAmmoOrItem(rollResponse, item, itemData) {
-      let ammoMods = {};
-      let ammoUpdated = false;
+  async _consumeAmmoOrItem(item, ammunitionId) {
+    if (!ammunitionId && !item.system.isConsumable) return;
+    const spentItem = ammunitionId ? this.items.get(ammunitionId) : item;
+    if (ammunitionId && !(spentItem?.system.quantity?.value > 0)) {
+      Hyp3eLogger.warn("_consumeAmmoOrItem", `Selected ammo ${ammunitionId} not found or has 0 quantity.`);
+      return;
+    }
 
-      // Decrement ammunition if selected
-      if (item?.type === "weapon" && rollResponse.ammunition) {
-          const ammo = this.items.get(rollResponse.ammunition);
-          if (ammo && ammo.system.quantity?.value > 0) {
-              ammoMods = this._parseItemMod(ammo.name);
-              Hyp3eLogger.info("Hyp3eActor _consumeAmmoOrItem", `Using ammo: ${ammo.name}`, ammo.system);
-              try {
-                  await this.updateEmbeddedDocuments("Item", [
-                      { _id: ammo.id, "system.quantity.value": ammo.system.quantity.value - 1 },
-                  ]);
-                  ammoUpdated = true;
-              } catch (err) {
-                  Hyp3eLogger.error("_consumeAmmoOrItem", `Failed to update ammo quantity for ${ammo.name}:`, err);
-              }
-          } else if (rollResponse.ammunition) {
-              Hyp3eLogger.warn("_consumeAmmoOrItem", `Selected ammo ${rollResponse.ammunition} not found or has 0 quantity.`);
-          }
-      } else if (item?.type === "weapon" && item.system.isConsumable) {
-          // If the weapon itself is consumable (like a grenade), decrement its qty
-          try {
-              await this.updateEmbeddedDocuments("Item", [
-                  { _id: item.id, "system.quantity.value": item.system.quantity.value - 1 },
-              ]);
-          } catch (err) {
-              Hyp3eLogger.error("_consumeAmmoOrItem", `Failed to update quantity for ${item.name}:`, err);
-          }
-      }
-      return { ammoMods, ammoUpdated };
+    try {
+      await this.updateEmbeddedDocuments("Item", [
+        { _id: spentItem.id, "system.quantity.value": spentItem.system.quantity.value - 1 },
+      ]);
+    } catch (err) {
+      Hyp3eLogger.error("_consumeAmmoOrItem", `Failed to update quantity for ${spentItem.name}:`, err);
+      return;
+    }
+    if (ammunitionId) await item.setFlag("hyp3e", "usedAmmoId", ammunitionId);
   }
 
   /**

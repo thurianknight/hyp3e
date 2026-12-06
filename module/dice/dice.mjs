@@ -881,96 +881,27 @@ export class Hyp3eDice {
    * @returns 
    */
   static _getApplicableConditionalMods(itemData, actorData = null, targetData = null) {
-    const conditionalMods = itemData?.conditionalMods || [];
-    const applicableMods = [];
+    const conditionalMods = itemData?.conditionalMods ?? [];
+    const scalarTypes = ["string", "number", "boolean"];
+    return conditionalMods.filter(mod => {
+      const condition = mod?.condition;
+      if (typeof condition?.systemPath !== "string") return false;
+      const source = condition.source === "wielder" ? actorData : targetData;
+      const path = condition.systemPath.trim().replace(/^system\./, "");
+      if (!source || !path) return false;
 
-    for (const mod of conditionalMods) {
-      Hyp3eLogger.info("Hyp3eDice _getApplicableConditionalMods", `Testing conditional mod:`, mod);
-      const condition = mod.condition;
-      if (!condition) continue; // This should never happen!
-
-      // Wielder or target?
-      if (condition.source === "wielder") {
-        if (!actorData) continue; // If no actor data, skip this mod
-        // If systemPath starts with "system.", remove it for getProperty
-        if (condition.systemPath.startsWith("system.")) {
-          condition.systemPath = condition.systemPath.substring(7);
-        }
-        const dataValue = foundry.utils.getProperty(actorData, condition.systemPath);
-        Hyp3eLogger.info("Hyp3eDice _getApplicableConditionalMods", `System path: ${condition.systemPath}, Actor value: ${dataValue}, Condition value: ${condition.value}, Operator: ${condition.operator}`);
-        switch (condition.operator) {
-          case "==":
-            if (dataValue.toLowerCase() == condition.value.toLowerCase()) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          case "!=":
-            if (dataValue.toLowerCase() != condition.value.toLowerCase()) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          case "incl":
-            // Check if the actor's value includes the condition value (case-insensitive)
-            if (dataValue.toLowerCase().includes(condition.value.toLowerCase())) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          case "in":
-            // Check if the actor's value is in the list of condition values (comma-separated, case-insensitive)
-            if (condition.value.toLowerCase().split(",").includes(dataValue.toLowerCase())) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          default:
-            break;
-        }
-
-      } else {  // source === "target"
-        if (!targetData) continue; // If no target data, skip this mod
-        // If systemPath starts with "system.", remove it for getProperty
-        if (condition.systemPath.startsWith("system.")) {
-          condition.systemPath = condition.systemPath.substring(7);
-        }
-        const dataValue = foundry.utils.getProperty(targetData, condition.systemPath);
-        Hyp3eLogger.info("Hyp3eDice _getApplicableConditionalMods", `System path: ${condition.systemPath}, Target value: ${dataValue}, Condition value: ${condition.value}, Operator: ${condition.operator}`);
-        switch (condition.operator) {
-          case "==":
-            if (dataValue.toLowerCase() == condition.value.toLowerCase()) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          case "!=":
-            if (dataValue.toLowerCase() != condition.value.toLowerCase()) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          case "incl":
-            // Check if the target's value includes the condition value (case-insensitive)
-            if (dataValue.toLowerCase().includes(condition.value.toLowerCase())) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          case "in":
-            // Check if the target's value is in the list of condition values (comma-separated, case-insensitive)
-            if (condition.value.toLowerCase().split(",").includes(dataValue.toLowerCase())) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          default:
-            break;
-        }
+      const value = foundry.utils.getProperty(source, path);
+      if (!scalarTypes.includes(typeof value) || !scalarTypes.includes(typeof condition.value)) return false;
+      const actual = String(value).toLowerCase();
+      const expected = String(condition.value).toLowerCase();
+      switch (condition.operator) {
+        case "==": return actual === expected;
+        case "!=": return actual !== expected;
+        case "incl": return actual.includes(expected);
+        case "in": return expected.split(",").some(entry => entry.trim() === actual);
+        default: return false;
       }
-    }
-
-    return applicableMods;
+    });
   }
 
 }
