@@ -1,3 +1,4 @@
+import { queuePurchase } from "./merchant-checkout.mjs";
 import { Hyp3eLogger } from "./logger.mjs";
 import { sendSimpleChat } from "../chat/chat.mjs"
 
@@ -91,152 +92,137 @@ export function getTotalMoney(money) {
     );
 }
 
-/**
- * Handle buying an item from a merchant-actor
- * @param {*} buyer 
- * @param {*} merchant 
- * @param {*} item 
- * @returns 
- */
+function purchaseTerms(merchant, item) {
+    const price = getItemBasePrice(item);
+    const cents = Math.round(price * (merchant.system.sellMultiplier ?? 1) * 100);
+    const bundle = Math.max(1, item.system.quantity?.bundle ?? 1);
+    if (price === null || !Number.isSafeInteger(cents) || cents < 0 ||
+        !item.system.quantity || !Number.isSafeInteger(bundle)) {
+        throw Error("This item needs a valid price and quantity before it can be purchased.");
+    }
+    return { cents, bundle };
+}
+
+function purchaseLimit(buyer, merchant, item, { cents, bundle }) {
+    const funds = Math.min(Number.MAX_SAFE_INTEGER, Math.round(getTotalMoney(buyer.system.money) * 100));
+    const stock = merchant.system.ignoreQty ? Number.MAX_SAFE_INTEGER : item.system.quantity.value;
+    const affordable = cents ? Math.floor(funds / cents) : Number.MAX_SAFE_INTEGER;
+    return Math.min(Math.floor(stock / bundle), affordable);
+}
+
+function purseChanges(money) {
+    return Object.fromEntries(Object.entries(money).map(([coin, amount]) =>
+        [`system.money.${coin}.value`, String(amount.value)]));
+}
+
+// Foundry hooks can cancel a write without throwing. Record only fields that
+// actually changed, and only reverse a field while it still holds our value.
+async function writePurchaseFields(doc, changes, undo) {
+    const read = key => foundry.utils.getProperty(doc, key);
+    const entries = Object.entries(changes).filter(([key, value]) => read(key) !== value);
+    if (!entries.length) return;
+    const before = Object.fromEntries(entries.map(([key]) => [key, read(key)]));
+    try {
+        await doc.update(Object.fromEntries(entries));
+    } finally {
+        const applied = entries.filter(([key, value]) => read(key) === value);
+        if (applied.length) undo.push(async () => {
+            const reversible = applied.filter(([key, value]) => read(key) === value);
+            if (reversible.length) await doc.update(Object.fromEntries(reversible.map(([key]) => [key, before[key]])));
+            if (!applied.every(([key]) => read(key) === before[key])) throw Error("Could not restore " + doc.name);
+        });
+    }
+    if (!entries.every(([key, value]) => read(key) === value)) throw Error("Foundry blocked an inventory or coin change.");
+}
+
+async function completePurchase(buyer, merchant, itemId, qty, quote) {
+    const item = merchant?.items.get(itemId);
+    if (!buyer || !item) throw Error("The buyer or item is no longer available.");
+    const terms = purchaseTerms(merchant, item);
+    if (terms.cents !== quote.cents || terms.bundle !== quote.bundle) {
+        throw Error("The price or bundle size changed. Please check the new offer.");
+    }
+    if (!Number.isSafeInteger(qty) || qty < 1 || qty > purchaseLimit(buyer, merchant, item, terms)) {
+        throw Error("There is no longer enough stock or money for this purchase.");
+    }
+    const units = qty * terms.bundle;
+    const cost = Math.round(qty * terms.cents / 2) * CP_VAL;
+    const undo = [];
+    try {
+        if (!merchant.system.ignoreQty) {
+            await writePurchaseFields(item, { "system.quantity.value": item.system.quantity.value - units }, undo);
+        }
+        if (cost) {
+            const debit = adjustedPurse(buyer, -cost);
+            if (!debit) throw Error("The buyer can no longer afford this purchase.");
+            await writePurchaseFields(buyer, purseChanges(debit), undo);
+            await writePurchaseFields(merchant, purseChanges(adjustedPurse(merchant, cost)), undo);
+        }
+        const existing = buyer.items.find(i => i.name === item.name && i.type === item.type &&
+            !i.system.isContainer && !["armor", "shield", "weapon"].includes(i.type));
+        if (existing) {
+            const value = toNumber(existing.system.quantity.value) + units;
+            await writePurchaseFields(existing, { "system.quantity.value": value, "system.quantity.max": value }, undo);
+        } else {
+            const copy = item.toObject();
+            copy._id = foundry.utils.randomID();
+            Object.assign(copy.system.quantity, { value: units, max: units });
+            // Remember this delivery even if a hook changes its quantity or a write throws.
+            undo.push(async () => {
+                const delivered = buyer.items.get(copy._id);
+                if (!delivered) return;
+                await delivered.delete();
+                if (buyer.items.has(copy._id)) throw Error("Could not remove the incomplete delivery.");
+            });
+            await buyer.createEmbeddedDocuments("Item", [copy], { keepId: true });
+            if (buyer.items.get(copy._id)?.system.quantity.value !== units) {
+                throw Error("Foundry did not deliver the requested quantity.");
+            }
+        }
+    } catch (error) {
+        const failures = [];
+        for (const restore of undo.reverse()) {
+            try { await restore(); } catch (cause) { failures.push(cause); }
+        }
+        if (failures.length) {
+            console.error("hyp3e | Merchant purchase recovery", error, failures);
+            throw Error("The purchase was interrupted. Check both inventories and coin balances before retrying.");
+        }
+        throw error;
+    }
+    const message = `${buyer.displayName} buys ${units} ${item.name} for ${cost.toFixed(2)} gp from ${merchant.displayName}.`;
+    sendSimpleChat(buyer, "", message);
+    ui.notifications.info(message);
+}
+
+/** Buy units or whole bundles at the price shown, using the current stock and purses. */
 export async function buyFromMerchant(buyer, merchant, item) {
-    const itemData = item.toObject();
-    const basePrice = getItemBasePrice(itemData);
-    const itemName = itemData.name;
-    const sellMult = parseFloat(merchant.system?.sellMultiplier) ?? 1.0;
-    // Final price is rounded to the nearest .01, or half a copper piece
-    const sellPrice = Math.round(basePrice * sellMult * 100)/100;
-    const merchantQty = parseInt(item.system.quantity?.value) ?? 1;
-    Hyp3eLogger.info("buyFromMerchant", `Seller's price in gp:`, sellPrice)
-
-    const buyerFunds = getTotalMoney(buyer.system.money);
-    Hyp3eLogger.info("buyFromMerchant", `Buyer's available funds in gp:`, buyerFunds)
-
-    let maxQty = 1000;
-    if (!merchant.system.ignoreQty) {
-        // Handle max purchase qty based on merchant qty on hand and buyer wealth
-        if (merchantQty <= 0) {
-            return ui.notifications.warn(`Merchant has no ${itemName} in inventory.`);
-        }
-        maxQty = Math.min(merchantQty, Math.floor(buyerFunds / sellPrice));
-        if (maxQty <= 0) {
-            return ui.notifications.warn(`${buyer.displayName} cannot afford ${sellPrice} gp.`);
-        }
-    } else {
-        // Ignore merchant qty on hand, only consider buyer wealth
-        maxQty = Math.floor(buyerFunds / sellPrice);
-        if (maxQty <= 0) {
-            return ui.notifications.warn(`${buyer.displayName} cannot afford ${sellPrice} gp.`);
-        }
-    }
-
-    // Is the item sold in bundles?
-    const bundleAmt = item.system.quantity?.bundle && item.system.quantity.bundle > 1
-        ? `bundles of ${item.system.quantity.bundle}`
-        : "";
-
-    // Prompt for quantity to buy
-    const qty = await Dialog.prompt({
-        title: `${itemName} Purchase Quantity`,
-        content: `
-            <p>${merchant.displayName} has <strong>${merchantQty}</strong> ${item.name}(s) in stock at <strong>${sellPrice}</strong> gp each.</p>
-            <p>
-                <label>How many ${bundleAmt} to buy? (Max: ${maxQty})</label>
-                <input type="number" id="qty" min="1" max="${maxQty}" value="1" 
-                    style="width:80px; text-align: center;">
-            </p>
-            <p id="total" style="font-weight:bold;">Total: ${sellPrice.toFixed(2)} gp</p>
-        `,
-        label: "Buy",
-        callback: html => {
-            const val = parseInt(html.find("#qty").val() ?? "1");
-            if (isNaN(val) || val < 0) return 0;
-            return Math.clamp(val, 1, maxQty);
-        },
-        rejectClose: false,
-        render: html => {
-            const $input = html.find("#qty");
-            const $total = html.find("#total");
-            const updateTotal = () => {
-                const val = Number($input.val());
-                const qty = Math.clamp(Math.floor(val || 1), 1, maxQty);
-                const total = Math.round(qty * sellPrice * 100) / 100;
-                $total.text(`Total: ${total.toFixed(2)} gp`);
-            };
-            $input.on("input", updateTotal);
-            $input.focus();
-        }
-    });
-    if (!qty) return;
-
-    const totalPrice = Math.round(sellPrice * qty * 100) / 100;
-
-    // Check again whether the buyer can afford this item at this qty
-    if (buyerFunds < totalPrice) {
-        return ui.notifications.warn(`${buyer.displayName} cannot afford ${totalPrice} gp!`);
-    }
-
-    // Update money for buyer & seller
-    await adjustMoney(buyer, -totalPrice);
-    await adjustMoney(merchant, totalPrice);
-
-    // Adjust the merchant's qty on hand
-    if (!merchant.system.ignoreQty) {
-        let newMerchantQty = 0;
-        if (item.system.quantity.bundle && item.system.quantity.bundle > 1) {
-            // For bundled items, reduce qty based on number of bundles sold
-            const unitsSold = qty * item.system.quantity.bundle;
-            newMerchantQty = Math.ceil(merchantQty - unitsSold, 0);
-        } else {
-            newMerchantQty = Math.ceil(merchantQty - qty, 0);
-        }
-        await item.update({ "system.quantity.value": newMerchantQty });
-    }
-
-    // Check if the buyer already has this item (match by name & type)
-    const existing = buyer.items.find(i =>
-        i.name === item.name &&
-        i.type === item.type &&
-        !i.system.isContainer &&
-        !['armor','shield','weapon'].includes(i.type) // Don’t merge armor, shields, or weapons
-    );
-
-    // Add to buyer's existing qty or create new
-    if (existing) {
-        let newQty = 0;
-        let bundlesOf = "";
-        if (item.system.quantity.bundle && item.system.quantity.bundle > 1) {
-            // For bundled items, increase qty based on number of bundles bought
-            bundlesOf = `bundle(s) of ${item.system.quantity.bundle}`;
-            const unitsBought = qty * item.system.quantity.bundle;
-            newQty = toNumber(existing.system.quantity.value) + unitsBought;
-        } else {
-            newQty = toNumber(existing.system.quantity.value) + qty;
-        }
-        await existing.update({ "system.quantity.value": newQty, "system.quantity.max": newQty });
-
-        const message = `${buyer.displayName} buys ${qty} ${bundlesOf} ${item.name}(s) for ${totalPrice} gp (now owns ${newQty}).`;
-        sendSimpleChat(buyer, "", message);
-        ui.notifications.info(message);
-
-    } else {
-        let bundlesOf = "";
-        if (item.system.quantity.bundle && item.system.quantity.bundle > 1) {
-            // For bundled items, set qty based on number of bundles bought
-            bundlesOf = `bundles of ${item.system.quantity.bundle}`;
-            const unitsBought = qty * item.system.quantity.bundle;
-            itemData.system.quantity.value = unitsBought;
-            itemData.system.quantity.max = unitsBought;
-        } else {
-            // Normal unbundled item
-            itemData.system.quantity.value = qty;
-            itemData.system.quantity.max = qty;
-        }
-        await buyer.createEmbeddedDocuments("Item", [itemData]);
-
-        const message = `${buyer.displayName} buys ${qty} ${bundlesOf} ${item.name}(s) for ${totalPrice} gp from ${merchant.displayName}.`;
-        sendSimpleChat(buyer, "", message);
-        ui.notifications.info(message);
-
+    try {
+        const quote = purchaseTerms(merchant, item);
+        const maxQty = purchaseLimit(buyer, merchant, item, quote);
+        if (maxQty < 1) return ui.notifications.warn("There is not enough stock or money for one purchase.");
+        const label = quote.bundle > 1 ? `bundles of ${quote.bundle}` : "units";
+        const total = qty => (Math.round(qty * quote.cents / 2) * CP_VAL).toFixed(2);
+        const qty = await Dialog.prompt({
+            title: `${item.name} Purchase Quantity`,
+            content: `<p>Price per ${quote.bundle > 1 ? "bundle" : "unit"}: ${(quote.cents / 100).toFixed(2)} gp</p>
+                <label>How many ${label} to buy? (Max: ${maxQty})
+                    <input type="number" id="qty" min="1" max="${maxQty}" value="1">
+                </label><p id="total">Total: ${total(1)} gp</p>`,
+            label: "Buy",
+            callback: html => Number(html.find("#qty").val()),
+            rejectClose: false,
+            render: html => {
+                const input = html.find("#qty");
+                input.on("input", () => html.find("#total").text(`Total: ${total(Number(input.val()))} gp`));
+                input.focus();
+            }
+        });
+        if (qty == null || qty === false) return;
+        if (!Number.isSafeInteger(qty) || qty < 1 || qty > maxQty) return ui.notifications.warn("Choose a quantity within the displayed limit.");
+        await queuePurchase(() => completePurchase(fromUuidSync(buyer.uuid), fromUuidSync(merchant.uuid), item.id, qty, quote));
+    } catch (error) {
+        ui.notifications.warn(`Purchase did not complete. ${error.message}`);
     }
 }
 
@@ -403,6 +389,16 @@ export async function adjustMoney(actor, cost) {
     // Exit early if cost = 0, which shouldn't happen if items are setup correctly
     if (cost === 0) return true;
 
+    const money = adjustedPurse(actor, cost);
+    if (!money) {
+        ui.notifications.warn(`${actor.displayName} cannot afford ${Math.abs(cost)} gp!`);
+        return false;
+    }
+    await actor.update({ "system.money": money });
+    return true;
+}
+
+function adjustedPurse(actor, cost) {
     // Clone the actor's money so we can work with it
     const money = foundry.utils.duplicate(actor.system.money);
 
@@ -423,18 +419,12 @@ export async function adjustMoney(actor, cost) {
         // Convert the purchase cp value to distributed coin, and add to the seller's purse
         const newMoney = distributeCopperToCoins(costCp);
         Hyp3eLogger.info("adjustMoney", `Adding coins to seller's purse:`, newMoney);
-        const mergeMoney = mergeStructuredMoney(money, newMoney);
-        console.log(mergeMoney);
-        await actor.update({ "system.money": mergeMoney });
-        return true;
+        return mergeStructuredMoney(money, newMoney);
     }
 
     // Ensure affordability for negative cost (spending)
     if (cost < 0 && absCostCp > totalCp) {
-        const msg = `${actor.displayName} cannot afford ${Math.abs(cost)} gp!`;
-        Hyp3eLogger.warn("adjustMoney", msg)
-        ui.notifications.warn(msg);
-        return false;
+        return null;
     }
 
     // Spending money: smallest denominations first
@@ -465,8 +455,7 @@ export async function adjustMoney(actor, cost) {
         money[c].value = toNumber(money[c].value) + redistributed[c].value;
     }
 
-    await actor.update({ "system.money": money });
-    return true;
+    return money;
 }
 
 /**
@@ -538,8 +527,8 @@ export function mergeStructuredMoney(a, b) {
     const merged = {};
 
     for (const k of allKeys) {
-        const aVal = Number(a[k]?.value) ?? 0;
-        const bVal = Number(b[k]?.value) ?? 0;
+        const aVal = toNumber(a[k]?.value);
+        const bVal = toNumber(b[k]?.value);
         merged[k] = { value: aVal + bVal };
     }
 
