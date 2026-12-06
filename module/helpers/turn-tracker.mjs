@@ -2,6 +2,14 @@ import { HYP3E_DAYLIGHT_TABLE } from "./daylight-data.mjs"
 import { Hyp3eLogger } from "./logger.mjs";
 import { logEffectRegistry } from "./effects.mjs";
 
+async function advanceActorsForTurn(turn) {
+  const actors = new Set(canvas.tokens.placeables.map(token => token.actor).filter(Boolean));
+  for (const actor of actors) {
+    if (ActiveEffect.registry) await ActiveEffect.registry.addFromParent(actor);
+    await actor.advanceExplorationTurn(turn);
+  }
+}
+
 export async function setupTurnTrackerHooks() {
   console.log("[HYP3E] HYP3ETurnTracker: Initializing Turn Tracker hooks...");
 
@@ -19,34 +27,13 @@ export async function setupTurnTrackerHooks() {
   /**
    * Custom hook for handling exploration turn advancement.
    */
-  Hooks.on("explorationTurnAdvanced", async (turn) => {
+  Hooks.on("explorationTurnAdvanced", async (turn, { actorsAdvanced = false } = {}) => {
     // Only the GM can run turn advancement logic
     if (!game.user.isGM) return;
 
     Hyp3eLogger.info("explorationTurnAdvanced", `Advance to turn ${turn} triggered.`);
 
-    // Build a Set of actors to process
-    const actors = new Set(
-      canvas.tokens.placeables
-        .map(t => t.actor)
-        .filter(Boolean)
-    );
-    Hyp3eLogger.info("explorationTurnAdvanced", `Advancing the turn on current actors:`, actors);
-
-    // Foundry v14 introduced the ActiveEffect registry
-    if (ActiveEffect?.registry) {
-      // Process all tokens on the canvas
-      for (const actor of actors) {
-        await ActiveEffect.registry.addFromParent(actor);
-      }
-      // Log the updated registry
-      // logEffectRegistry();
-    }
-
-    // Advance the turn for each actor
-    for (const actor of actors) {
-      actor.advanceExplorationTurn(turn);
-    }
+    if (!actorsAdvanced) await advanceActorsForTurn(turn);
 
     // Execute any actions defined in the settings for turn advancement
     const actions = game.settings.get(game.system.id, "turnAdvanceActions") || [];
@@ -172,13 +159,14 @@ export class HYP3ETurnTracker {
     if (!game.user.isGM) return;
 
     // Hyp3eLogger.info("advanceTurn", `advanceTurn() fired on: ${game.user.id}, GM? ${game.user.isGM}`);
-    await this.advanceTime(10); // Advance time by 10 minutes per turn
-
     const newTurn = this.currentTurn + 1;
+    // Resolve damage while effects that expire during this turn are still active.
+    await advanceActorsForTurn(newTurn);
+    await this.advanceTime(10); // Advance time by 10 minutes per turn
     await game.settings.set("hyp3e", "explorationTurn", newTurn);
 
     Hyp3eLogger.info("advanceTurn", `Turn tracker advanced to turn ${newTurn}`);
-    Hooks.callAll("explorationTurnAdvanced", newTurn);
+    Hooks.callAll("explorationTurnAdvanced", newTurn, { actorsAdvanced: true });
 
     return newTurn;
   }

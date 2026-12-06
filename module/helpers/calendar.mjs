@@ -370,7 +370,7 @@ export class HYP3ECalendar {
       if (ActiveEffect?.registry) {
         await ActiveEffect.registry.addFromParent(actor);
       }  
-      actor.advanceTime(360); // Advance by 360 rounds (1 hour) and process any time-based effects
+      await actor.advanceTime(360); // Advance by 360 rounds (1 hour) and process any time-based effects
     }
 
     // Finally we advance the world clock
