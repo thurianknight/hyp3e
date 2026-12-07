@@ -1,6 +1,7 @@
 import { HYP3E } from "../helpers/config.mjs"
 import { loadHandlebarsPartials } from "../helpers/templates.mjs";
 import { getRollModeChoices } from "../helpers/foundry-compat.mjs";
+import { canStackItems, updateItemStack } from "../helpers/item-stacks.mjs";
 import { Hyp3eCharacterClass } from "../helpers/character.mjs";
 import { parseGpValue, 
           buyFromMerchant,
@@ -1271,7 +1272,7 @@ export class Hyp3eActorSheetV2 extends HandlebarsApplicationMixin(ActorSheetV2) 
             }).catch(() => null);
         }
 
-        if (!splitQty || splitQty < 1 || splitQty >= item.system.quantity.value) return;
+        if (this.actor.items.get(itemId) !== item || !splitQty || splitQty < 1 || splitQty >= item.system.quantity.value) return;
 
         Hyp3eLogger.info("HYP3EActorSheetV2 _splitItemStack", `Splitting ${splitQty} from stack of ${item.system.quantity.value} (${item.name})`);
 
@@ -1286,20 +1287,15 @@ export class Hyp3eActorSheetV2 extends HandlebarsApplicationMixin(ActorSheetV2) 
             ? Math.round(((item.sort || 0) + (nextItem.sort || 0)) / 2)
             : (item.sort || 0) + CONST.SORT_INTEGER_DENSITY;
 
-        // Reduce the original stack
-        const newQty = item.system.quantity.value - splitQty;
-        const reducedMax = Math.max(item.system.quantity.max - splitQty, 1);
-        await this.actor.updateEmbeddedDocuments("Item", [
-            { _id: item.id, "system.quantity.value": newQty, "system.quantity.max": reducedMax }
-        ]);
-
-        // Create a new stack with the split quantity, positioned directly below the original
+        const { value, max } = item.system.quantity;
+        const splitMax = max === null ? null : Math.min(splitQty, max);
         const newItemData = item.toObject();
         delete newItemData._id;
         newItemData.sort = newSort;
         newItemData.system.quantity.value = splitQty;
-        newItemData.system.quantity.max = splitQty;
-        await this.actor.createEmbeddedDocuments("Item", [newItemData]);
+        newItemData.system.quantity.max = splitMax;
+        await updateItemStack(item, value - splitQty, max === null ? null : max - splitMax, () =>
+            this.actor.createEmbeddedDocuments("Item", [newItemData], { hyp3eInventoryCopy: true }));
     }
 
     /**
@@ -1770,7 +1766,8 @@ export class Hyp3eActorSheetV2 extends HandlebarsApplicationMixin(ActorSheetV2) 
        *---------------------------------------------------------------------*/
 
       // Handle character/npc -> character/npc drag
-      if (["character","npc"].includes(sourceActor?.type) && ["character","npc"].includes(this.actor.type)) {
+      if (["character","npc"].includes(sourceActor?.type) && ["character","npc"].includes(this.actor.type)
+          && sourceActor.uuid !== this.actor.uuid) {
         // Only transfer physical items, others will fall to default Foundry copy action
         if (["item","armor","shield","weapon"].includes(item.type)) {
           // Perform the item transfer and exit early
@@ -1944,6 +1941,7 @@ export class Hyp3eActorSheetV2 extends HandlebarsApplicationMixin(ActorSheetV2) 
 
       const target = event.target.closest("[data-item-id]");
       const dragged = this.actor.items.get(item.id);
+      if (!dragged) return;
       const targetItem = target ? this.actor.items.get(target.dataset.itemId) : null;
 
       // Special case 0: container item dragged over another container -> sort them
@@ -1983,15 +1981,16 @@ export class Hyp3eActorSheetV2 extends HandlebarsApplicationMixin(ActorSheetV2) 
                               });
       }
 
-      // Special case 4: item dragged onto another item with the same name and type -> combine stacks
-      if (targetItem && dragged.id !== targetItem.id && dragged.type === targetItem.type
-          && dragged.name === targetItem.name
-          && dragged.system?.quantity !== undefined && targetItem.system?.quantity !== undefined) {
-        const combined = targetItem.system.quantity.value + dragged.system.quantity.value;
-        const combinedMax = targetItem.system.quantity.max + dragged.system.quantity.max;
-        await targetItem.update({ "system.quantity.value": combined, "system.quantity.max": combinedMax });
-        await this.actor.deleteEmbeddedDocuments("Item", [dragged.id]);
-        return;
+      // Special case 4: combine matching stacks.
+      if (canStackItems(dragged, targetItem)) {
+        const { value, max } = targetItem.system.quantity;
+        const { value: sourceValue, max: sourceMax } = dragged.system.quantity;
+        return updateItemStack(targetItem, value + sourceValue, max === null ? null : max + sourceMax, () => {
+          // An owner may have moved, used or edited the source while the target was updating.
+          if (this.actor.items.get(dragged.id) !== dragged || dragged.system.quantity.value !== sourceValue
+              || dragged.system.quantity.max !== sourceMax || !canStackItems(dragged, targetItem)) return [];
+          return this.actor.deleteEmbeddedDocuments("Item", [dragged.id]);
+        }, dragged);
       }
 
       // Default: fall back to built-in sorting
@@ -2024,12 +2023,9 @@ export class Hyp3eActorSheetV2 extends HandlebarsApplicationMixin(ActorSheetV2) 
         return;
       }
 
-      // Highlight valid stack-merge targets (same name and type, not itself)
+      // Highlight the same stacks the drop handler will accept.
       const draggedItem = this._draggedItemId ? this.actor.items.get(this._draggedItemId) : null;
-      if (draggedItem && item && draggedItem.id !== item.id
-          && draggedItem.type === item.type && draggedItem.name === item.name
-          && draggedItem.system?.quantity !== undefined
-          && item.system?.quantity !== undefined) {
+      if (canStackItems(draggedItem, item)) {
         li.classList.add("drag-target");
         return;
       }

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 const getProperty = (obj, path) => path.split(".").reduce((value, key) => value?.[key], obj);
 globalThis.Actor = class {};
 globalThis.Item = class {};
-globalThis.foundry = { utils: { duplicate: structuredClone, deepClone: structuredClone, getProperty, randomID: () => "delivery" },
+globalThis.foundry = { utils: { duplicate: structuredClone, deepClone: structuredClone, equals: isDeepStrictEqual, getProperty, randomID: () => "delivery" },
   applications: { api: { ApplicationV2: class {}, HandlebarsApplicationMixin: cls => cls } } };
 const user = { id: "gm" };
 globalThis.game = { settings: { get: () => 99 }, user, users: { activeGM: user } };
@@ -16,6 +17,9 @@ const { buyFromMerchant } = await import("../module/helpers/money.mjs");
 function fixture({ stock = 10, bundle = 10, price = "1 gp", ignoreQty = false, buyerGp = 10 } = {}) {
   const documents = new Map();
   globalThis.fromUuidSync = uuid => documents.get(uuid);
+  function itemSource() {
+    return { name: this.name, type: this.type, system: structuredClone(this.system) };
+  }
   function document(id, system) {
     const doc = { id, uuid: id, system, name: id, displayName: id, async update(patch) {
       for (const [key, value] of Object.entries(patch)) {
@@ -36,7 +40,7 @@ function fixture({ stock = 10, bundle = 10, price = "1 gp", ignoreQty = false, b
     actor.items.find = fn => Array.from(actor.items.values()).find(fn);
     actor.createEmbeddedDocuments = async (_type, [data]) => {
       const item = document(data._id ?? "delivery", structuredClone(data.system));
-      Object.assign(item, { name: data.name, type: data.type, parent: actor });
+      Object.assign(item, { name: data.name, type: data.type, parent: actor, effects: new Set(), toObject: itemSource });
       item.delete = async () => actor.items.delete(item.id);
       actor.items.set(item.id, item);
       return [item];
@@ -45,9 +49,8 @@ function fixture({ stock = 10, bundle = 10, price = "1 gp", ignoreQty = false, b
   }
   const buyer = actor("buyer", buyerGp), merchant = actor("shop", 0);
   Object.assign(merchant.system, { sellMultiplier: 1, ignoreQty });
-  const stockItem = document("stock", { quantity: { value: stock, max: stock, bundle }, cost: price });
-  Object.assign(stockItem, { type: "item", name: "Arrows", parent: merchant,
-    toObject() { return { name: this.name, type: this.type, system: structuredClone(this.system) }; } });
+  const stockItem = document("stock", { quantity: { value: stock, max: stock, bundle }, cost: price, location: "", containerId: "" });
+  Object.assign(stockItem, { type: "item", name: "Arrows", parent: merchant, effects: new Set(), toObject: itemSource });
   merchant.items.set(stockItem.id, stockItem);
   let limit;
   function prompt(n, change = () => {}) {
@@ -69,6 +72,56 @@ test("purchases count whole bundles and leave the loose units in stock", async (
   assert.equal(shop.limit(), 2);
   assert.equal(shop.stockItem.system.quantity.value, 5);
   assert.equal(shop.buyer.items.get("delivery").system.quantity.value, 20);
+  assert.deepEqual(shop.balances(), [8, 2]);
+});
+
+test("a blocked bundle purchase restores both purses and a retry credits only the matching stack", async () => {
+  const shop = fixture({ stock: 25 });
+  const ordinary = shop.stockItem.toObject();
+  shop.stockItem.system.description = "Silver tips";
+  const matching = shop.stockItem.toObject();
+  Object.assign(matching.system.quantity, { value: 2, max: 6 });
+  const [plain] = await shop.buyer.createEmbeddedDocuments("Item", [{ ...ordinary, _id: "plain" }]);
+  const [silver] = await shop.buyer.createEmbeddedDocuments("Item", [{ ...matching, _id: "silver" }]);
+  shop.prompt(2);
+  const update = silver.update;
+  silver.update = async () => undefined;
+  await shop.purchase();
+  assert.deepEqual(shop.balances(), [10, 0]);
+  assert.equal(shop.stockItem.system.quantity.value, 25);
+  assert.deepEqual(plain.system.quantity, ordinary.system.quantity);
+  assert.deepEqual(silver.system.quantity, matching.system.quantity);
+  silver.update = update;
+  await shop.purchase();
+  assert.deepEqual(plain.system.quantity, ordinary.system.quantity);
+  assert.deepEqual(silver.system.quantity, { value: 22, max: 26, bundle: 10 });
+  assert.equal(shop.buyer.items.size, 2);
+  assert.equal(shop.stockItem.system.quantity.value, 5);
+  assert.deepEqual(shop.balances(), [8, 2]);
+});
+
+test("a new purchase keeps its custom settings and can stack again without a maximum", async () => {
+  const shop = fixture({ stock: 25 });
+  Object.assign(shop.stockItem.system, { realName: "Silver arrows", location: "Shop quiver", containerId: "quiver" });
+  shop.stockItem.system.quantity.max = null;
+  const create = shop.buyer.createEmbeddedDocuments;
+  let copyOptions;
+  shop.buyer.createEmbeddedDocuments = (type, sources, options) => {
+    copyOptions = options;
+    return create(type, sources);
+  };
+  shop.prompt(1);
+  await shop.purchase();
+  const delivered = shop.buyer.items.get("delivery");
+  assert.deepEqual(copyOptions, { keepId: true, hyp3eInventoryCopy: true });
+  assert.equal(delivered.system.realName, "Silver arrows");
+  assert.equal(delivered.system.location, "");
+  assert.equal(delivered.system.containerId, "");
+  assert.equal(shop.stockItem.system.containerId, "quiver");
+  assert.deepEqual(delivered.system.quantity, { value: 10, max: null, bundle: 10 });
+  await shop.purchase();
+  assert.equal(shop.buyer.items.size, 1);
+  assert.deepEqual(delivered.system.quantity, { value: 20, max: null, bundle: 10 });
   assert.deepEqual(shop.balances(), [8, 2]);
 });
 
