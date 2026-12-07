@@ -36,6 +36,7 @@ import { registerHyp3eConfigurations } from "./helpers/register-config.mjs";
 import { applyChatFontSizeSetting } from "./chat/chat.mjs";
 import { getClassTemplate, getClassTemplates, getClassTemplateNames, findItemsByFolderOrCompendiumName, getJournalPageList } from "./helpers/folders-and-compendia.mjs"
 import { SOCKET_NAME, SOCKET_EVENTS } from "./helpers/constants.mjs";
+import { registerPurchaseQueries } from "./helpers/merchant-checkout.mjs";
 
 // Set this now, to use later
 // let trackerInitialized = false;
@@ -726,6 +727,7 @@ Hooks.once("ready", async function() {
   // Log world time & date
   Hyp3eLogger.info("Init", `Current world time is ${game.time.worldTime} seconds since epoch.`, game.time);
 
+  registerPurchaseQueries();
   // Register combat socket listeners
   registerCombatSockets()
 
