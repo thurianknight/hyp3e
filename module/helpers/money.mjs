@@ -1,6 +1,7 @@
 import { queuePurchase } from "./merchant-checkout.mjs";
 import { Hyp3eLogger } from "./logger.mjs";
 import { sendSimpleChat } from "../chat/chat.mjs"
+import { SOCKET_NAME, SOCKET_EVENTS } from "./constants.mjs";
 
 // Coin value constants (in gp-equivalents)
 export const PP_VAL = 5     // Platinum = 1:5 for gold
@@ -623,7 +624,18 @@ export async function transferFromActor(recipient, giver, item) {
     } else {
       newQty = toNumber(existing.system.quantity.value) + qty;
     }
-    await existing.update({ "system.quantity.value": newQty, "system.quantity.max": newQty });
+    // Does the user have permission to update the actor/item?
+    if (recipient.isOwner) {
+      await existing.update({ "system.quantity.value": newQty, "system.quantity.max": newQty });
+    } else {
+      // Send a socket request to the GM to update the item on behalf of the user
+      await game.socket.emit(SOCKET_NAME, {
+        type: "SOCKET_EVENTS.UPDATE_ITEM_QTY",
+        itemId: existing.id,
+        actorId: recipient.id,
+        newQuantity: newQty
+      });
+    }
 
     const message = `${recipient.displayName} takes ${qty} ${bundlesOf} ${item.name}(s) (now owns ${newQty}).`;
     sendSimpleChat(recipient, "", message);
@@ -632,7 +644,7 @@ export async function transferFromActor(recipient, giver, item) {
   } else {
     let bundlesOf = "";
     if (item.system.quantity.bundle && item.system.quantity.bundle > 1) {
-      // For bundled items, set qty based on number of bundles bought
+      // For bundled items, set qty based on number of bundles transferred
       bundlesOf = `bundles of ${item.system.quantity.bundle}`;
       const unitsTaken = qty * item.system.quantity.bundle;
       itemData.system.quantity.value = unitsTaken;
@@ -642,7 +654,18 @@ export async function transferFromActor(recipient, giver, item) {
       itemData.system.quantity.value = qty;
       itemData.system.quantity.max = qty;
     }
-    await recipient.createEmbeddedDocuments("Item", [itemData]);
+    // Does the user have permission to create a child doc on the actor?
+    if (recipient.isOwner) {
+      await recipient.createEmbeddedDocuments("Item", [itemData]);
+    } else {
+      // Send a socket request to the GM to create the item on behalf of the user
+      await game.socket.emit(SOCKET_NAME, {
+        type: "SOCKET_EVENTS.CREATE_CHILD_DOC",
+        actorId: recipient.id,
+        childType: "Item",
+        childData: itemData
+      });
+    }
 
     const message = `${recipient.displayName} takes ${qty} ${bundlesOf} ${item.name}(s) from ${giver.displayName}.`;
     sendSimpleChat(recipient, "", message);
