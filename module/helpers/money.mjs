@@ -609,20 +609,35 @@ export async function transferFromActor(recipient, giver, item) {
   } else {
     newGiverQty = Math.ceil(giverQty - qty, 0);
   }
-  if (giver.isOwner) {
-    const msg = `Adjusting giver's quantity of ${itemName} to ${newGiverQty}.`;
-    Hyp3eLogger.info("transferFromActor", msg);
-    await item.update({ "system.quantity.value": newGiverQty });
-  } else {
-    const msg = `Requesting GM to adjust giver's quantity of ${itemName} to ${newGiverQty}.`;
-    Hyp3eLogger.info("transferFromActor", msg);
-    // Send a socket request to the GM to update the item on behalf of the user
-    await game.socket.emit(SOCKET_NAME, {
-      type: SOCKET_EVENTS.UPDATE_ITEM_QTY,
-      itemId: item.id,
-      actorId: giver.id,
-      newQuantity: newGiverQty
-    });
+  if (newGiverQty <= 0 && giver.type !== "merchant") { // Non-merchant giver transferred it all
+    if (giver.isOwner) {
+      await item.delete();
+    } else {
+      const msg = `Requesting GM to delete giver's ${itemName} since all were transferred.`;
+      Hyp3eLogger.info("transferFromActor", msg);
+      // Send a socket request to the GM to update the item on behalf of the user
+      await game.socket.emit(SOCKET_NAME, {
+        type: SOCKET_EVENTS.DELETE_ITEM,
+        itemId: item.id,
+        actorId: giver.id
+      });
+    }
+  } else {  // Giver still has some left, update qty (and merchants keep 0 qty items in inventory)
+    if (giver.isOwner) {
+      const msg = `Adjusting giver's quantity of ${itemName} to ${newGiverQty}.`;
+      Hyp3eLogger.info("transferFromActor", msg);
+      await item.update({ "system.quantity.value": newGiverQty });
+    } else {
+      const msg = `Requesting GM to adjust giver's quantity of ${itemName} to ${newGiverQty}.`;
+      Hyp3eLogger.info("transferFromActor", msg);
+      // Send a socket request to the GM to update the item on behalf of the user
+      await game.socket.emit(SOCKET_NAME, {
+        type: SOCKET_EVENTS.UPDATE_ITEM_QTY,
+        itemId: item.id,
+        actorId: giver.id,
+        newQuantity: newGiverQty
+      });
+    }
   }
 
   // Check if the recipient already has this item (match by name & type)

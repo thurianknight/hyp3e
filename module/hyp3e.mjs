@@ -1168,6 +1168,10 @@ export function registerHyp3eSockets() {
         Hyp3eLogger.info("Socket Event", `Updating item quantity for actor ${data.actorId}:`, data.newQuantity);
         await _updateItemQtyAsGM(data);
         break;
+      case SOCKET_EVENTS.DELETE_ITEM:
+        Hyp3eLogger.info("Socket Event", `Deleting item ${data.itemId} from actor ${data.actorId}`);
+        await _deleteItemAsGM(data);
+        break;
       case SOCKET_EVENTS.CREATE_CHILD_DOC:
         Hyp3eLogger.info("Socket Event", `Creating child document of type ${data.childType} for parent ${data.actorId}:`, data.childData);
         await _createChildDocumentAsGM(data);
@@ -1206,6 +1210,21 @@ async function _updateItemQtyAsGM(data) {
   await item.update({ "system.quantity.value": data.newQuantity, "system.quantity.max": data.newQuantity });
 }
 
+async function _deleteItemAsGM(data) {
+  Hyp3eLogger.info("_deleteItemAsGM", `Deleting item ${data.itemId} from actor ${data.actorId}`);
+  const actor = game.actors.get(data.actorId);
+  if (!actor) {
+    Hyp3eLogger.warn("_deleteItemAsGM", `Actor not found for actor ${data.actorId}`);
+    return;
+  }
+  const item = actor.items.get(data.itemId);
+  if (!item) {
+    Hyp3eLogger.warn("_deleteItemAsGM", `Item not found for item ${data.itemId} on actor ${data.actorId}`);
+    return;
+  }
+  await item.delete();
+}
+
 async function _createChildDocumentAsGM({ actorId, childType, childData }) {
   Hyp3eLogger.info("_createChildDocumentAsGM", `Creating child document of type ${childType} for parent ${actorId}:`, childData);
   const parent = game.actors.get(actorId) || game.items.get(actorId);
@@ -1215,6 +1234,7 @@ async function _createChildDocumentAsGM({ actorId, childType, childData }) {
   }
   await parent.createEmbeddedDocuments(childType, [childData]);
 }
+
 
 /* -------------------------------------------- */
 /*  Migrate system/world functions              */
