@@ -1771,7 +1771,7 @@ export class Hyp3eActorSheetV2 extends HandlebarsApplicationMixin(ActorSheetV2) 
 
       // Handle character/npc -> character/npc drag
       if (["character","npc"].includes(sourceActor?.type) && ["character","npc"].includes(this.actor.type)) {
-        // Exit to default handling if the source and target are the same actor
+        // Revert to default handling if the source and target are the same actor
         if (sourceActor !== this.actor) {
           // Only transfer physical items, others will fall to default Foundry copy action
           if (["item","armor","shield","weapon"].includes(item.type)) {
