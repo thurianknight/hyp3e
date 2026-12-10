@@ -48,11 +48,11 @@ export async function handleEffectButtons(html) {
   if (effectBtnElement.length === 0) return false;
 
   effectBtnElement.each(async (_i, b) => {
-    let itemId = $(b).data('itemId');
-    let itemUuid = $(b).data('itemUuid');
-    let actorId = $(b).data('actorId');
+    const itemId = $(b).data('itemId');
+    const itemUuid = $(b).data('itemUuid');
+    const actorId = $(b).data('actorId');
     // Get the actor
-    let actor = game.actors.get(actorId);
+    const actor = game.actors.get(actorId);
     if (!actor) {
       const msg = `Apply Effects Button: Actor ${actorId} not found!`;
       Hyp3eLogger.error("handleEffectButtons", msg)
@@ -61,7 +61,7 @@ export async function handleEffectButtons(html) {
     }
     Hyp3eLogger.info("handleEffectButtons", `Apply Effects Button actor: `, actor);
     // Get the actor's item or global item
-    let item = actor.items.get(itemId) ?? await fromUuid(itemUuid);
+    const item = actor.items.get(itemId) ?? await fromUuid(itemUuid);
     if (!item) {
       const msg = `Apply Effects Button: Item ${itemId} not found!`;
       Hyp3eLogger.error("handleEffectButtons", msg)
@@ -76,7 +76,10 @@ export async function handleEffectButtons(html) {
       Hyp3eLogger.info("handleEffectButtons", `Item ${item.name} has not been identified, so we will not display any buttons.`);
       return;
     }
-
+    // Get ammo used, if any -- it may also have effects that need to be applied to the target actor
+    const ammoId = item.system.usesAmmo ? item.getFlag("hyp3e", "usedAmmoId") : null;
+    const ammoItem = ammoId ? actor.items.get(ammoId) : null;
+  
     // The logic we need here will do the following:
     // Check to see if the item applies effect(s) to the actor (the actor is targeted).
     //    - The actor is usually targeted for item-based passive effects: those that are 
@@ -128,6 +131,21 @@ export async function handleEffectButtons(html) {
         });
       }
     });
+    // Loop through ammunition effects and create a separate button for each one
+    if (ammoItem) {
+      ammoItem.effects.forEach(effect => {
+        // Apply effect to selected token(s)
+        let effectApplyButton = $(
+          `<button class="chat-btn-full-width" title="Click to apply ${effect.name} to selected tokens."><i class="fas fa-hand-paper"></i>Apply ${effect.name}</button>`
+        );
+        effectBtnElement.append(effectApplyButton);
+        // Handle button clicks
+        effectApplyButton.on("click", (ev) => {
+          ev.stopPropagation();
+          applyEffectToSelectedTokenActors(ammoItem.uuid, effect.id, actorId);
+        });
+      });
+    }
   });
 
   return true;
