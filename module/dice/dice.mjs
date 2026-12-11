@@ -285,11 +285,11 @@ export class Hyp3eDice {
     let debugDmgRollParts = [];
     let dmgIcons = [];
     Hyp3eLogger.info("Hyp3eDice buildDamageFormula", `Item damage type: ${itemData?.dmgType}, item data:`, itemData);
+    Hyp3eLogger.info("Hyp3eDice buildDamageFormula", `Ammo damage type: ${ammoData?.dmgType}, ammo data:`, ammoData);
     Hyp3eLogger.info("Hyp3eDice buildDamageFormula", `Actor data:`, actorData);
 
     // Format these output strings for later
     let formattedStrDmgMod = "0";
-    // if (actorData?.actorType == "character") {
     if (actorData?.str?.dmgMod !== undefined) {
       formattedStrDmgMod = parseInt(actorData.str.dmgMod) > 0 ? `+${parseInt(actorData.str.dmgMod)}` : `${parseInt(actorData.str.dmgMod)}`;
     }
@@ -307,10 +307,14 @@ export class Hyp3eDice {
       itemDmgMod = sumConditionalMods;
     }
 
-    const baseDmgType = itemData?.dmgType ? CONFIG.HYP3E.damageTypes[itemData.dmgType] : "Basic";
-    const baseIcon = itemData?.dmgType 
-      ? (CONFIG.HYP3E.damageTypeIcons[itemData.dmgType] ?? CONFIG.HYP3E.damageTypeIcons["basic"])
-      : CONFIG.HYP3E.damageTypeIcons["basic"];
+    // const baseDmgType = itemData?.dmgType ? CONFIG.HYP3E.damageTypes[itemData.dmgType] : "Basic";
+    const baseDmgType = (ammoData?.dmgType && ammoData.dmgType.toLowerCase() !== "basic") 
+      ? CONFIG.HYP3E.damageTypes[ammoData.dmgType] 
+      : CONFIG.HYP3E.damageTypes[itemData.dmgType] || "Basic";
+    // const baseIcon = itemData?.dmgType 
+    //   ? (CONFIG.HYP3E.damageTypeIcons[itemData.dmgType] ?? CONFIG.HYP3E.damageTypeIcons["basic"])
+    //   : CONFIG.HYP3E.damageTypeIcons["basic"];
+    const baseIcon = CONFIG.HYP3E.damageTypeIcons[baseDmgType.toLowerCase()];
     dmgIcons.push(`<span>${baseIcon}</span>`);
 
     // Check for additional damage types, to be used later
@@ -334,7 +338,11 @@ export class Hyp3eDice {
     let damageGroups = [];  // Damage array for 1H groups
     let damageGroups2h = [];  // Damage array for 2H groups
 
-    let damageFormula1h = itemData.damage;
+    // let damageFormula1h = itemData.damage;
+    const damageFormula1h = (ammoData?.damage && ammoData.damage !== "") 
+      ? ammoData.damage 
+      : itemData.damage;
+
     // If a conditional damage formula exists, replace the base formula with that
     conditionalMods.forEach((mod) => {
       if (mod.dmgFormula && mod.dmgFormula !== "") {
@@ -349,14 +357,6 @@ export class Hyp3eDice {
     debugDmgRollParts.push(`<b>Damage formula elements:</b><table class="chat-table">`);
     debugDmgRollParts.push(`<tr><td>${baseDmgType} Dmg</td><td>${damageFormula1h}</td></tr>`);
 
-    // Concatenate conditional damage dice, if any exist, to the base damage formulas
-    // conditionalMods.forEach((mod) => {
-    //   if (mod.dmgFormula && mod.dmgFormula !== "") {
-    //     dmgRollParts.push(mod.dmgFormula);
-    //     debugDmgRollParts.push(`<tr><td>${baseDmgType} Dmg</td><td>${mod.dmgFormula}</td></tr>`);
-    //   }
-    // });
-
     // Do we have 2-handed damage?
     if (itemData.damage2h) {
       let damageFormula2h = itemData.damage2h;
@@ -366,18 +366,9 @@ export class Hyp3eDice {
           damageFormula2h = mod.dmgFormula2h;
         }
       });
-  
       dmgRoll2Parts.push(damageFormula2h);
       debugDmgRoll2Parts.push(`<b>Damage formula elements:</b><table class="chat-table">`);
       debugDmgRoll2Parts.push(`<tr><td>${baseDmgType} Dmg</td><td>${damageFormula2h}</td></tr>`);
-
-      // Concatenate conditional damage dice, if any exist, to the base damage formulas
-      // conditionalMods.forEach((mod) => {
-      //   if (mod.dmgFormula2h && mod.dmgFormula2h !== "") {
-      //     dmgRoll2Parts.push(mod.dmgFormula2h);
-      //     debugDmgRoll2Parts.push(`<tr><td>${baseDmgType} Dmg</td><td>${mod.dmgFormula2h}</td></tr>`);
-      //   }
-      // });
     }
 
     // Reformat the item damage string for commonly-used variables
@@ -451,14 +442,6 @@ export class Hyp3eDice {
     }
 
     // Apply the item damage mod if needed
-    // if (itemData?.dmgMod && parseInt(itemData.dmgMod) != 0) {
-    //   dmgRollParts.push(itemDmgMod.replace("+", ""));
-    //   debugDmgRollParts.push(`<tr><td>Item Dmg Mod</td><td>${itemDmgMod}</td></tr>`);
-    //   if (itemData.damage2h) {
-    //     dmgRoll2Parts.push(itemDmgMod.replace("+", ""));
-    //     debugDmgRoll2Parts.push(`<tr><td>Item Dmg Mod</td><td>${itemDmgMod}</td></tr>`);
-    //   }
-    // }
     if (itemDmgMod !== 0) {
       const itemDmgModStr = itemDmgMod > 0 ? `+${itemDmgMod}` : `${itemDmgMod}`;
       dmgRollParts.push(itemDmgMod);
@@ -571,7 +554,7 @@ export class Hyp3eDice {
       }
     }
 
-    // Before alts, record how many parts are for base (for both 1H and 2H)
+    // Before additional damage, record how many parts are for base (for both 1H and 2H)
     const numBaseParts = dmgRollParts.length;
     const numBaseParts2h = dmgRoll2Parts.length;
 
@@ -605,6 +588,16 @@ export class Hyp3eDice {
         }
       });
     }
+    // Does the ammo have any additional damage types?
+    if (ammoData?.addlDmg && Array.isArray(ammoData?.addlDmg) && ammoData.addlDmg.length > 0) {
+      ammoData.addlDmg.forEach(addl => {
+        dmgRollParts.push(addl.formula)
+        const dmgType = CONFIG.HYP3E.damageTypes[addl.type] || addl.type;
+        const addlIcon = CONFIG.HYP3E.damageTypeIcons[addl.type.toLowerCase()] ?? CONFIG.HYP3E.damageTypeIcons["basic"];
+        debugDmgRollParts.push(`<tr><td>${dmgType} Dmg</td><td>+${addl.formula}</td></tr>`)
+        dmgIcons.push(`<span>${addlIcon}</span>`);
+      });
+    }
 
     // Finish the debug damage roll table
     debugDmgRollParts.push(`</table>`)
@@ -628,11 +621,11 @@ export class Hyp3eDice {
     // Base group
     const baseTermCount = termCounts.slice(0, numBaseParts).reduce((a, b) => a + b, 0);
     damageGroups.push({
-      dmgType: itemData.dmgType || 'basic',
+      dmgType: baseDmgType.toLowerCase(),
       termStart: currentTermStart,
       termCount: baseTermCount,
       icon: baseIcon,
-      label: CONFIG.HYP3E.damageTypes[itemData.dmgType || 'basic'] || 'Damage'  // e.g. "Slashing", "Fire"
+      label: `${baseDmgType} Damage`  // e.g. "Slashing Damage", "Fire Damage"
     });
     currentTermStart += baseTermCount;
 
@@ -668,17 +661,33 @@ export class Hyp3eDice {
         currentTermStart += addlTermCount;
       });
     }
+    // Additional damage groups for ammo
+    if (ammoData?.addlDmg && Array.isArray(ammoData?.addlDmg) && ammoData.addlDmg.length > 0) {
+      ammoData.addlDmg.forEach((addl, idx) => {
+        const addlIdx = numBaseParts + idx;
+        const addlTermCount = termCounts[addlIdx];
+        const addlIcon = CONFIG.HYP3E.damageTypeIcons[addl.type.toLowerCase()] ?? CONFIG.HYP3E.damageTypeIcons["basic"];
+        damageGroups.push({
+          dmgType: addl.type,
+          termStart: currentTermStart,
+          termCount: addlTermCount,
+          icon: addlIcon,
+          label: CONFIG.HYP3E.damageTypes[addl.type] || addl.type.charAt(0).toUpperCase() + addl.type.slice(1)  // fallback to capitalized key
+        });
+        currentTermStart += addlTermCount;
+      });
+    }
 
     // Repeat for 2H groups
     currentTermStart = 0;
     const baseTermCount2h = termCounts2h.slice(0, numBaseParts2h).reduce((a, b) => a + b, 0);
     if (itemData.damage2h) {
       damageGroups2h.push({
-        dmgType: itemData.dmgType || 'basic',
+        dmgType: baseDmgType.toLowerCase(),
         termStart: currentTermStart,
         termCount: baseTermCount2h,
         icon: baseIcon,
-        label: CONFIG.HYP3E.damageTypes[itemData.dmgType || 'basic'] || 'Damage'  // e.g. "Slashing", "Fire"
+        label: `${baseDmgType} Damage`  // e.g. "Slashing Damage", "Fire Damage"
       });
       currentTermStart += baseTermCount2h;
 

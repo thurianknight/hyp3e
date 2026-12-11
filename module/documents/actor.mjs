@@ -2168,14 +2168,13 @@ export class Hyp3eActor extends Actor {
     }
 
     // Use ammo or consumable item, and return ammo atk/dmg mods if applicable
-    const { ammoMods, ammoUpdated } = await this._consumeAmmoOrItem(rollResponse, item, itemData);
+    const { ammoMods, ammoData, ammoUpdated } = await this._consumeAmmoOrItem(rollResponse, item, itemData);
     if (ammoUpdated) {
       // If ammo was used, save its id in the item flags
       const ammo = this.items.get(rollResponse.ammunition);
       await item.setFlag("hyp3e", "usedAmmoId", ammo.id);
-      // this.sheet.render(false);
     }
-
+  
     // Update dataset with final situational mods and roll mode from dialog
     dataset.sitMod = rollResponse.sitMod;
     dataset.rollMode = rollResponse.rollMode;
@@ -2215,7 +2214,7 @@ export class Hyp3eActor extends Actor {
     }
     // if ((hit || isCritMiss) && item && Roll.validate(itemData.damage)) {
     if (item && Roll.validate(itemData.damage)) {
-      damageFormulas = this._prepareDamageFormulas(itemData, ammoMods, actorData, target?.actor?.system);
+      damageFormulas = this._prepareDamageFormulas(itemData, ammoData, actorData, target?.actor?.system);
       Hyp3eLogger.info("Hyp3eActor rollAttackOrSpell", `Damage formulas:`, damageFormulas);
     }
 
@@ -2758,15 +2757,15 @@ export class Hyp3eActor extends Actor {
   /**
    * Prepares damage formula strings if the attack hits.
    * @param {object} itemData - System data of the item.
-   * @param {object} ammoMods - Modifiers from ammunition.
+   * @param {object} ammoData - System data of the ammunition, if any.
    * @param {object} actorData - Roll data context.
    * @param {object} targetData - Data of the target actor, if any.
    * @returns {object} Object containing primary and secondary damage formulas {primary: {formula, debugFormula}, secondary: {formula, debugFormula}}.
    */
-  _prepareDamageFormulas(itemData, ammoMods, actorData, targetData) {
+  _prepareDamageFormulas(itemData, ammoData, actorData, targetData) {
       const dmgFormulas = {};
       // Build primary damage formula
-      const dmgObj = Hyp3eDice.buildDamageFormula(itemData, ammoMods, actorData, targetData);
+      const dmgObj = Hyp3eDice.buildDamageFormula(itemData, ammoData, actorData, targetData);
       dmgFormulas.primary = {
           formula: dmgObj.formula,
           debugFormula: dmgObj.debugFormula,
@@ -3149,40 +3148,42 @@ export class Hyp3eActor extends Actor {
    * @param {object} rollResponse - The data returned from the dialog.
    * @param {Item|null} item - The item being used.
    * @param {object|null} itemData - The system data for the item.
-   * @returns {Promise<{ammoMods: object, ammoUpdated: boolean}>} Object containing ammo modifiers and whether ammo was updated.
+   * @returns {Promise<{ammoMods: object, ammoData: object, ammoUpdated: boolean}>} Object containing ammo modifiers, the ammo itself, and whether ammo was updated.
    */
   async _consumeAmmoOrItem(rollResponse, item, itemData) {
-      let ammoMods = {};
-      let ammoUpdated = false;
+    let ammoMods = {};
+    let ammoData = {};
+    let ammoUpdated = false;
 
-      // Decrement ammunition if selected
-      if (item?.type === "weapon" && rollResponse.ammunition) {
-          const ammo = this.items.get(rollResponse.ammunition);
-          if (ammo && ammo.system.quantity?.value > 0) {
-              ammoMods = this._parseItemMod(ammo.name);
-              Hyp3eLogger.info("Hyp3eActor _consumeAmmoOrItem", `Using ammo: ${ammo.name}`, ammo.system);
-              try {
-                  await this.updateEmbeddedDocuments("Item", [
-                      { _id: ammo.id, "system.quantity.value": ammo.system.quantity.value - 1 },
-                  ]);
-                  ammoUpdated = true;
-              } catch (err) {
-                  Hyp3eLogger.error("_consumeAmmoOrItem", `Failed to update ammo quantity for ${ammo.name}:`, err);
-              }
-          } else if (rollResponse.ammunition) {
-              Hyp3eLogger.warn("_consumeAmmoOrItem", `Selected ammo ${rollResponse.ammunition} not found or has 0 quantity.`);
-          }
-      } else if (item?.type === "weapon" && item.system.isConsumable) {
-          // If the weapon itself is consumable (like a grenade), decrement its qty
-          try {
-              await this.updateEmbeddedDocuments("Item", [
-                  { _id: item.id, "system.quantity.value": item.system.quantity.value - 1 },
-              ]);
-          } catch (err) {
-              Hyp3eLogger.error("_consumeAmmoOrItem", `Failed to update quantity for ${item.name}:`, err);
-          }
+    // Decrement ammunition if selected
+    if (item?.type === "weapon" && rollResponse.ammunition) {
+      const ammo = this.items.get(rollResponse.ammunition);
+      if (ammo && ammo.system.quantity?.value > 0) {
+        ammoData = {...ammo.system};
+        ammoMods = this._parseItemMod(ammo.name);
+        Hyp3eLogger.info("Hyp3eActor _consumeAmmoOrItem", `Using ammo: ${ammo.name}`, ammo.system);
+        try {
+          await this.updateEmbeddedDocuments("Item", [
+            { _id: ammo.id, "system.quantity.value": ammo.system.quantity.value - 1 },
+          ]);
+          ammoUpdated = true;
+        } catch (err) {
+          Hyp3eLogger.error("_consumeAmmoOrItem", `Failed to update ammo quantity for ${ammo.name}:`, err);
+        }
+      } else if (rollResponse.ammunition) {
+        Hyp3eLogger.warn("_consumeAmmoOrItem", `Selected ammo ${rollResponse.ammunition} not found or has 0 quantity.`);
       }
-      return { ammoMods, ammoUpdated };
+    } else if (item?.type === "weapon" && item.system.isConsumable) {
+      // If the weapon itself is consumable (like a grenade), decrement its qty
+      try {
+        await this.updateEmbeddedDocuments("Item", [
+          { _id: item.id, "system.quantity.value": item.system.quantity.value - 1 },
+        ]);
+      } catch (err) {
+        Hyp3eLogger.error("_consumeAmmoOrItem", `Failed to update quantity for ${item.name}:`, err);
+      }
+    }
+    return { ammoMods, ammoData, ammoUpdated };
   }
 
   /**
