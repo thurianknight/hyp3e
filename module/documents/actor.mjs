@@ -800,55 +800,41 @@ export class Hyp3eActor extends Actor {
    */
   async processTemporaryEffects(roundCount = null) {
     let totalDamage = 0;
-    let damageType = ""
-    let rawDamageRoll = ""
-    let damageMessages = [];
-    // Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `Processing temporary ActiveEffects on ${this.name}...`);
-    // Collect updates to disable expired effects
+    let damageType = "basic";
+    const damageMessages = [];
     const expiredEffects = [];
     for (const effect of this.allApplicableEffects()) {
+      if (!effect.isTemporary || effect.disabled) continue;
+      const duration = effect.duration;
       const remainingRounds = effect.getFlag("hyp3e", "remainingRounds");
-      if (!roundCount) {
-        roundCount = 1;
-      } else {
-        roundCount = roundCount < remainingRounds ? roundCount : Math.max(remainingRounds, 1);
+      // v14 supplies secondsRemaining. In v13, remaining is in seconds or combat rounds.
+      const secondsLeft = duration.secondsRemaining
+        ?? ((duration.units ?? duration.type) === "seconds" ? duration.remaining : null);
+      const clockRounds = secondsLeft != null
+        ? Math.ceil(secondsLeft / CONFIG.time.roundTime)
+        : Math.ceil(duration.remaining ?? duration.rounds ?? Infinity);
+      const roundsLeft = Math.min(remainingRounds ?? Infinity, clockRounds);
+      if (duration.expired || roundsLeft <= 0) {
+        expiredEffects.push(effect);
+        continue;
       }
-      // Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${this.name} has ${effect.name} with remaining time ${effect.duration.remaining} rounds/turns:`, effect);
-      if (effect.isTemporary && !effect.disabled) {
-        // if (effect.duration.remaining != null && effect.duration.remaining <= 0) {
-        if ((effect.duration.remaining && effect.duration.remaining <= 0) 
-            || (remainingRounds && remainingRounds <= 0)) {
-          // Effect expired, add to expiredEffects for removal
-          Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${effect.name} on ${this.name} is expired and will be removed or disabled.`);
-          expiredEffects.push(effect);
-        }
 
-        // Foundry v13 vs. v14 changes how effect changes are stored
-        const effectChanges = effect?.changes || effect?.system.changes || [];
-        const persistentDamage = effectChanges.find(c => c.key === "system.tempPersistentDamage");
-        if (persistentDamage) {
-          // Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${effect.name} persistent damage:`, persistentDamage);
+      const changes = effect.system?.changes ?? effect.changes ?? [];
+      const persistentDamage = changes.find(change => change.key === "system.tempPersistentDamage");
+      if (!persistentDamage) continue;
 
-          // Does the value string include a comma separating damage type and formula?
-          if (persistentDamage.value.includes(",")) {
-            [damageType, rawDamageRoll] = persistentDamage.value.split(",");
-          } else {
-            damageType = "basic"; // Default damage type
-            rawDamageRoll = persistentDamage.value;
-          }
-          const damageRollFormula = rawDamageRoll.replace(";", "").trim();
-
-          // Run as many times as requested/allowed
-          for (let i = 0; i < roundCount; i++) {
-            // Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `Rolling ${damageRollFormula} ${damageType} damage...`);
-            const roll = new Roll(damageRollFormula);
-            await roll.evaluate({ evaluateSync: true });
-            Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `Rolling ${effect.name} persistent ${damageType} damage... ${roll.total} HP.`, roll);
-            totalDamage += roll.total;  
-          }
-          damageMessages.push(`${this.displayName} takes ${totalDamage} ${damageType} damage!`);
-        }
+      const parts = persistentDamage.value.split(",");
+      damageType = parts.length > 1 ? parts[0] : "basic";
+      const formula = (parts[1] ?? parts[0]).replace(";", "").trim();
+      const roundsToRoll = Math.min(roundCount ?? 1, roundsLeft);
+      let effectDamage = 0;
+      for (let i = 0; i < roundsToRoll; i++) {
+        const roll = new Roll(formula);
+        await roll.evaluate({ evaluateSync: true });
+        effectDamage += roll.total;
       }
+      totalDamage += effectDamage;
+      damageMessages.push(`${this.displayName} takes ${effectDamage} ${damageType} damage!`);
     }
 
     // Apply total damage once
@@ -3427,14 +3413,9 @@ export class Hyp3eActor extends Actor {
   }
 
   async advanceTime(rounds) {
-    // Process only active effects directly applied to the actor
-    for (const effect of this.effects) {
-      if (!effect.isTemporary || effect.disabled) continue; // Skip non-temporary or disabled effects
-      Hyp3eLogger.info("Hyp3eActor advanceTime", `Processing effect ${effect.name} for actor ${this.name}...`, effect);
-
-      // Simulate the passage of rounds
+    // Both methods handle all applicable effects in one pass.
+    if (this.effects.some(effect => effect.isTemporary && !effect.disabled)) {
       await this.processTemporaryEffects(rounds);
-      // Advance the temp effects round-timer and delete if expired
       await this.advanceTempEffectsTimer(rounds);
     }
 
@@ -3454,7 +3435,7 @@ export class Hyp3eActor extends Actor {
    */
   async advanceExplorationTurn(turn) {
     // Process active effects and temporary items with the passage of one turn (60 rounds)
-    this.advanceTime(60);
+    await this.advanceTime(60);
   }
 
   async retreatTime(rounds) {
