@@ -104,6 +104,7 @@ export async function handleCritMissOrHitButtons(html) {
 
   if (critHitElement.length > 0) {
     critHitElement.each((_i, b) => {
+      Hyp3eLogger.info("handleCritMissOrHitButtons", `Critical hit element data:`, $(b).data());
       baseClass = $(b).data('baseClass') != "" ? $(b).data('baseClass') : "npc";
       if (baseClass != "npc") {
         baseClassLabel = baseClass.charAt(0).toUpperCase()+baseClass.substring(1)
@@ -129,6 +130,7 @@ export async function handleCritMissOrHitButtons(html) {
           sourceType:   dmgEl.data('sourceType'),
           damageGroups: dmgEl.data('damageGroups'),
         };
+        Hyp3eLogger.info("handleCritMissOrHitButtons", `Damage data:`, dmgData);
 
         // Hide separate damage button(s) — the combined button covers them
         dmgEl.hide();

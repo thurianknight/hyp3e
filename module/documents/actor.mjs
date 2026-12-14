@@ -2167,12 +2167,15 @@ export class Hyp3eActor extends Actor {
       return null;
     }
 
-    // Use ammo or consumable item, and return ammo atk/dmg mods if applicable
-    const { ammoMods, ammoData, ammoUpdated } = await this._consumeAmmoOrItem(rollResponse, item, itemData);
+    // Use ammo or consumable item, and get ammo atk/dmg mods if applicable
+    const { ammoData, ammoUpdated } = await this._consumeAmmoOrItem(rollResponse, item, itemData);
+    let ammoMods = {};
     if (ammoUpdated) {
       // If ammo was used, save its id in the item flags
       const ammo = this.items.get(rollResponse.ammunition);
       await item.setFlag("hyp3e", "usedAmmoId", ammo.id);
+      // Parse the ammo's attack/damage mods, if any, for later use
+      ammoMods = this._parseItemMod(ammo.name);
     }
   
     // Update dataset with final situational mods and roll mode from dialog
@@ -2185,7 +2188,7 @@ export class Hyp3eActor extends Actor {
     }
 
     // Build Roll Formula
-    const { formula: rollFormula, debugFormula: debugAtkRollFormula } = Hyp3eDice.buildAttackFormula(dataset, itemData, ammoMods, actorData, target?.actor?.system);
+    const { formula: rollFormula, debugFormula: debugAtkRollFormula } = Hyp3eDice.buildAttackFormula(dataset, itemData, ammoData, actorData, target?.actor?.system);
     Hyp3eLogger.info("Hyp3eActor rollAttackOrSpell", `Final attack formula:`, rollFormula);
 
     // Execute the Roll
@@ -2786,31 +2789,35 @@ export class Hyp3eActor extends Actor {
       return dmgFormulas;
   }
 
-  // Parse item name to see if it has an attack/damage modifier
+  /**
+   * Determine whether an item has an attack/damage modifier in its name.
+   * @param {String} itemName - The name of the item to parse for a modifier.
+   * @returns {Object} - An object with atkMod and dmgMod properties, both set to the parsed modifier value (or 0 if none found).
+   */
   _parseItemMod(itemName) {
-      let itemData = {
-          atkMod: 0,
-          dmgMod: 0
-      }
-      // Use a regex to find the attack and damage bonus
-      let mod = itemName.match(/\+(\d+)/g)
-      // Log the regex results
-      Hyp3eLogger.info("Hyp3eActor _parseItemMod", `Item mod regex: ${mod}`);
-      // If we found a modifier, parse
+    let itemData = {
+      atkMod: 0,
+      dmgMod: 0
+    }
+    // Use a regex to find the attack and damage bonus
+    let mod = itemName.match(/\+(\d+)/g)
+    // Log the regex results
+    Hyp3eLogger.info("Hyp3eActor _parseItemMod", `Item mod regex: ${mod}`);
+    // If we found a modifier, parse
+    if (mod) {
+      itemData.atkMod = parseInt(mod[0].replace("+", ""))
+      itemData.dmgMod = parseInt(mod[0].replace("+", ""))
+    } else {
+      // Check for penalty, if no bonus found
+      mod = itemName.match(/\-(\d+)/g)
       if (mod) {
-          itemData.atkMod = parseInt(mod[0].replace("+", ""))
-          itemData.dmgMod = parseInt(mod[0].replace("+", ""))
-      } else {
-          // Check for penalty, if no bonus found
-          mod = itemName.match(/\-(\d+)/g)
-          if (mod) {
-              itemData.atkMod = parseInt(mod[0])
-              itemData.dmgMod = parseInt(mod[0])
-          }
+        itemData.atkMod = parseInt(mod[0])
+        itemData.dmgMod = parseInt(mod[0])
       }
-      // Log the parsed item data
-      Hyp3eLogger.info("Hyp3eActor _parseItemMod", `Item mod data:`, itemData);
-      return itemData
+    }
+    // Log the parsed item data
+    Hyp3eLogger.info("Hyp3eActor _parseItemMod", `Item mod data:`, itemData);
+    return itemData
   }
 
   /**
@@ -3148,10 +3155,10 @@ export class Hyp3eActor extends Actor {
    * @param {object} rollResponse - The data returned from the dialog.
    * @param {Item|null} item - The item being used.
    * @param {object|null} itemData - The system data for the item.
-   * @returns {Promise<{ammoMods: object, ammoData: object, ammoUpdated: boolean}>} Object containing ammo modifiers, the ammo itself, and whether ammo was updated.
+   * @returns {Promise<{ammoData: object, ammoUpdated: boolean}>} Object containing ammo modifiers, the ammo itself, and whether ammo was updated.
    */
   async _consumeAmmoOrItem(rollResponse, item, itemData) {
-    let ammoMods = {};
+    // let ammoMods = {};
     let ammoData = {};
     let ammoUpdated = false;
 
@@ -3160,7 +3167,7 @@ export class Hyp3eActor extends Actor {
       const ammo = this.items.get(rollResponse.ammunition);
       if (ammo && ammo.system.quantity?.value > 0) {
         ammoData = {...ammo.system};
-        ammoMods = this._parseItemMod(ammo.name);
+        // ammoMods = this._parseItemMod(ammo.name);
         Hyp3eLogger.info("Hyp3eActor _consumeAmmoOrItem", `Using ammo: ${ammo.name}`, ammo.system);
         try {
           await this.updateEmbeddedDocuments("Item", [
@@ -3170,7 +3177,7 @@ export class Hyp3eActor extends Actor {
         } catch (err) {
           Hyp3eLogger.error("_consumeAmmoOrItem", `Failed to update ammo quantity for ${ammo.name}:`, err);
         }
-      } else if (rollResponse.ammunition) {
+      } else {
         Hyp3eLogger.warn("_consumeAmmoOrItem", `Selected ammo ${rollResponse.ammunition} not found or has 0 quantity.`);
       }
     } else if (item?.type === "weapon" && item.system.isConsumable) {
@@ -3183,7 +3190,8 @@ export class Hyp3eActor extends Actor {
         Hyp3eLogger.error("_consumeAmmoOrItem", `Failed to update quantity for ${item.name}:`, err);
       }
     }
-    return { ammoMods, ammoData, ammoUpdated };
+    // return { ammoMods, ammoData, ammoUpdated };
+    return { ammoData, ammoUpdated };
   }
 
   /**

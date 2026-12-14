@@ -42,6 +42,7 @@ export async function handleDamageRollButtons(html) {
   if (dmgRollElement.length === 0) return false;
 
   dmgRollElement.each((_i, b) => {
+    Hyp3eLogger.info("handleDamageRollButtons", `Damage button data:`, $(b).data());
     const baseDmgFormula = $(b).data('baseDamage');
     const dmgFormula = $(b).data('formula');
     const debugDmgRollFormula = $(b).data('debugFormula');
