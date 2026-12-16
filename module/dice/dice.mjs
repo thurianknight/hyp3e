@@ -118,16 +118,16 @@ export class Hyp3eDice {
     }
 
     // Apply the ammunition attack mod if applicable
-    const ammoMods = this._parseItemMod(ammoData.realName);
+    const ammoMods = (ammoData?.realName && ammoData.realName !== "") ? this._parseItemMod(ammoData.realName) : {};
     let ammoAtkMod = ammoMods?.atkMod ? parseInt(ammoMods.atkMod) : 0;
 
     // Ammo conditional modifiers, replaces existing ammo attack mod if applicable
-    // const ammoConditionalMods = (ammoData?.conditionalMods && Array.isArray(ammoData?.conditionalMods)) ? this._getApplicableConditionalMods(ammoData, actorData, targetData) : [];
-    // Hyp3eLogger.info("Hyp3eDice buildAttackFormula", `Ammunition conditional mods:`, ammoConditionalMods);
-    // const sumAmmoConditionalMods = ammoConditionalMods.reduce((sum, mod) => sum + parseInt(mod.attack), 0);
-    // if (sumAmmoConditionalMods !== 0) {
-    //   ammoAtkMod = sumAmmoConditionalMods;
-    // }
+    const ammoConditionalMods = (ammoData?.conditionalMods && Array.isArray(ammoData?.conditionalMods)) ? this._getApplicableConditionalMods(ammoData, actorData, targetData) : [];
+    Hyp3eLogger.info("Hyp3eDice buildAttackFormula", `Ammunition conditional mods:`, ammoConditionalMods);
+    const sumAmmoConditionalMods = ammoConditionalMods.reduce((sum, mod) => sum + parseInt(mod.attack), 0);
+    if (sumAmmoConditionalMods !== 0) {
+      ammoAtkMod = sumAmmoConditionalMods;
+    }
 
     if (ammoAtkMod !== 0) {
       const ammoAtkModStr = ammoAtkMod > 0 ? `+${ammoAtkMod}` : `${ammoAtkMod}`;
@@ -317,6 +317,10 @@ export class Hyp3eDice {
     // Conditional mods override base weapon modifier if applicable. If neither exists, default to 0.
     const itemDmgMod = sumConditionalMods !== 0 ? sumConditionalMods : (itemData?.dmgMod ? parseInt(itemData.dmgMod) : 0);
 
+    // Ammo conditional modifiers, replaces existing ammo damage mod and/or dice if applicable
+    const ammoConditionalMods = (ammoData?.conditionalMods && Array.isArray(ammoData?.conditionalMods)) ? this._getApplicableConditionalMods(ammoData, actorData, targetData) : [];
+    Hyp3eLogger.info("Hyp3eDice buildDamageFormula", `Ammunition conditional mods:`, ammoConditionalMods);
+
     // Base damage type is either the ammo damage type (if it exists and is not 
     //  "basic") or the item damage type. If neither exists, default to "Basic".
     const baseDmgType = (ammoData?.dmgType && ammoData.dmgType.toLowerCase() !== "basic") 
@@ -353,12 +357,23 @@ export class Hyp3eDice {
 
     // If a conditional damage formula exists, replace the base formula with that.
     //  Note that it is possible to have multiple conditional damage formulas, 
-    //  but we will only use the last one in the array.
-    // conditionalMods.forEach((mod) => {
-    //   if (mod.dmgFormula && mod.dmgFormula !== "") {
-    //     damageFormula1h = mod.dmgFormula;
-    //   }
-    // });
+    //  but we will only use the last match in the array. It is incumbent on the 
+    //  GM to ensure that conditional damage formulas are mutually exclusive.
+    conditionalMods.forEach((mod) => {
+      if (mod.dmgFormula && mod.dmgFormula !== "") {
+        damageFormula1h = mod.dmgFormula;
+      }
+    });
+
+    // Ammo conditional damage formula overrides the weapon's damage dice if applicable. 
+    //  Note that it is possible to have multiple conditional damage formulas, but 
+    //  we will only use the last match in the array. It is incumbent on the GM to 
+    //  ensure that conditional damage formulas are mutually exclusive.
+    ammoConditionalMods.forEach((mod) => {
+      if (mod.dmgFormula && mod.dmgFormula !== "") {
+        damageFormula1h = mod.dmgFormula;
+      }
+    });
 
     // All items start with the base damage formula
     dmgRollParts.push(damageFormula1h);
@@ -368,8 +383,8 @@ export class Hyp3eDice {
     debugDmgRollParts.push(`<tr><td>${baseDmgType} Dmg</td><td>${damageFormula1h}</td></tr>`);
 
     // Do we have 2-handed damage?
-    if (itemData.damage2h) {
-      let damageFormula2h = itemData.damage2h;
+    let damageFormula2h = itemData?.damage2h || "";
+    if (damageFormula2h !== "") {
       // If a conditional damage formula exists, replace the base formula with that
       conditionalMods.forEach((mod) => {
         if (mod.dmgFormula2h && mod.dmgFormula2h !== "") {
@@ -397,7 +412,7 @@ export class Hyp3eDice {
         debugDmgRollParts.push(`<tr><td>ST Dmg Mod</td><td>0</td></tr>`);
       }
     }
-    if (itemData.damage2h) {
+    if (damageFormula2h !== "") {
       if (debugDmgRoll2Parts[1].match(strDmgModRegex) > "") {
         // if (actorData?.actorType == "character") {
         if (actorData?.str?.dmgMod !== undefined) {
@@ -462,17 +477,17 @@ export class Hyp3eDice {
       }
     }
 
-    // Ammunition damage mod, if any
-    const ammoMods = this._parseItemMod(ammoData.realName);
+    // Ammunition damage mod must be included in its name, e.g. "Arrow +1" or "Bolt -2"
+    const ammoMods = (ammoData?.realName && ammoData.realName !== "") ? this._parseItemMod(ammoData.realName) : {};
     let ammoDmgMod = ammoMods?.dmgMod ? parseInt(ammoMods.dmgMod) : 0;
 
-    // Ammo conditional modifiers, replaces existing ammo damage mod if applicable
+    // // Ammo conditional modifiers, replaces existing ammo damage mod if applicable
     // const ammoConditionalMods = (ammoData?.conditionalMods && Array.isArray(ammoData?.conditionalMods)) ? this._getApplicableConditionalMods(ammoData, actorData, targetData) : [];
     // Hyp3eLogger.info("Hyp3eDice buildDamageFormula", `Ammunition conditional mods:`, ammoConditionalMods);
-    // const sumAmmoConditionalMods = ammoConditionalMods.reduce((sum, mod) => sum + parseInt(mod.damage), 0);
-    // if (sumAmmoConditionalMods !== 0) {
-    //   ammoDmgMod = sumAmmoConditionalMods;
-    // }
+    const sumAmmoConditionalMods = ammoConditionalMods.reduce((sum, mod) => sum + parseInt(mod.damage), 0);
+    if (sumAmmoConditionalMods !== 0) {
+      ammoDmgMod = sumAmmoConditionalMods;
+    }
 
     // Apply the ammunition damage mod if needed
     if (ammoDmgMod !== 0) {
@@ -758,14 +773,17 @@ export class Hyp3eDice {
 
     // Construct the damage roll formula from parts, and return an object with the formula and debug formula
     const dmgObj = {
+      baseRoll: damageFormula1h,
       formula: dmgRollParts.join(" + "),
       debugFormula: debugDmgRollParts.join(""),
+      baseRoll2h: damageFormula2h,
       formula2h: dmgRoll2Parts.join(" + "),
       debugFormula2h: debugDmgRoll2Parts.join(""),
       dmgIcons: dmgIcons.join(""),
       damageGroups,
       damageGroups2h
     }
+    Hyp3eLogger.info("Hyp3eDice buildDamageFormula", "Final damage formula object:", dmgObj);
     return dmgObj;
   }
 

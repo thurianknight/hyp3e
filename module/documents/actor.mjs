@@ -2766,27 +2766,29 @@ export class Hyp3eActor extends Actor {
    * @returns {object} Object containing primary and secondary damage formulas {primary: {formula, debugFormula}, secondary: {formula, debugFormula}}.
    */
   _prepareDamageFormulas(itemData, ammoData, actorData, targetData) {
-      const dmgFormulas = {};
-      // Build primary damage formula
-      const dmgObj = Hyp3eDice.buildDamageFormula(itemData, ammoData, actorData, targetData);
-      dmgFormulas.primary = {
-          formula: dmgObj.formula,
-          debugFormula: dmgObj.debugFormula,
-          damageGroups: dmgObj.damageGroups
-      };
-      dmgFormulas.dmgIcons = dmgObj.dmgIcons;
-      Hyp3eLogger.info("Hyp3eActor _prepareDamageFormulas", `Damage formula: ${dmgObj.formula}`);
+    const dmgFormulas = {};
+    // Build primary damage formula
+    const dmgObj = Hyp3eDice.buildDamageFormula(itemData, ammoData, actorData, targetData);
+    dmgFormulas.primary = {
+      baseRoll: dmgObj.baseRoll,
+      formula: dmgObj.formula,
+      debugFormula: dmgObj.debugFormula,
+      damageGroups: dmgObj.damageGroups
+    };
+    dmgFormulas.dmgIcons = dmgObj.dmgIcons;
+    Hyp3eLogger.info("Hyp3eActor _prepareDamageFormulas", `Damage formula: ${dmgObj.formula}`);
 
-      // Build secondary (e.g., 2-handed) damage formula if applicable
-      if (itemData.damage2h) {
-          dmgFormulas.secondary = {
-              formula: dmgObj.formula2h,
-              debugFormula: dmgObj.debugFormula2h,
-              damageGroups: dmgObj.damageGroups2h
-          };
-          Hyp3eLogger.info("Hyp3eActor _prepareDamageFormulas", `Damage formula 2H: ${dmgObj.formula2h}`);
-      }
-      return dmgFormulas;
+    // Build secondary (e.g., 2-handed) damage formula if applicable
+    if (itemData.damage2h) {
+      dmgFormulas.secondary = {
+        baseRoll: dmgObj.baseRoll2h,
+        formula: dmgObj.formula2h,
+        debugFormula: dmgObj.debugFormula2h,
+        damageGroups: dmgObj.damageGroups2h
+      };
+      Hyp3eLogger.info("Hyp3eActor _prepareDamageFormulas", `Damage formula 2H: ${dmgObj.formula2h}`);
+    }
+    return dmgFormulas;
   }
 
   /**
