@@ -3,7 +3,7 @@ import { Hyp3eLogger } from "../helpers/logger.mjs"
 export class Hyp3eDice {
   /**
    * Construct attack roll from relevant parts, return roll formula
-   * @param {Object} rollData 
+   * @param {Object} rollData - roll dialog data object
    * @param {Object} itemData - Item/weapon/spell system data object
    * @param {Object} ammoData - Ammo system data object, if any
    * @param {Object} actorData - Owner/actor system data object, if any
@@ -16,27 +16,33 @@ export class Hyp3eDice {
     Hyp3eLogger.info("Hyp3eDice buildAttackFormula", `Ammo data:`, ammoData);
     Hyp3eLogger.info("Hyp3eDice buildAttackFormula", `Actor data:`, actorData);
     Hyp3eLogger.info("Hyp3eDice buildAttackFormula", `Target data:`, targetData);
-    let atkRollParts = [];
-    let masteryMod = 0;
-    let debugAtkRollParts = [];
-    let debugAtkRollFormula = "";
 
-    // Format these output strings for later
-    let formattedStrAtkMod = "0";
-    let formattedDexAtkMod = "0";
+    // These will be updated later in the function
+    // let atkRollParts = [];
+    // let debugAtkRollParts = [];
+    // let debugAtkRollFormula = "";
+
+    /**************************************************************************
+     * Gather & format attack modifiers for the attack roll
+     *************************************************************************/
 
     // Does the Actor have a Str stat for attack modifiers?
-    if (actorData?.str?.atkMod !== undefined) {
-      formattedStrAtkMod = parseInt(actorData.str.atkMod) > 0 ? `+${parseInt(actorData.str.atkMod)}` : `${parseInt(actorData.str.atkMod)}`;
-    }
+    const formattedStrAtkMod = actorData?.str?.atkMod !== undefined 
+      ? (parseInt(actorData.str.atkMod) > 0 
+        ? `+${parseInt(actorData.str.atkMod)}` 
+        : `${parseInt(actorData.str.atkMod)}`) 
+      : "0";
+
     // Does the Actor have a Dex stat for attack modifiers?
-    if (actorData?.dex?.atkMod !== undefined) {
-      formattedDexAtkMod = parseInt(actorData.dex.atkMod) > 0 ? `+${parseInt(actorData.dex.atkMod)}` : `${parseInt(actorData.dex.atkMod)}`;
-    }
+    const formattedDexAtkMod = actorData?.dex?.atkMod !== undefined 
+      ? (parseInt(actorData.dex.atkMod) > 0 
+        ? `+${parseInt(actorData.dex.atkMod)}` 
+        : `${parseInt(actorData.dex.atkMod)}`) 
+      : "0";
 
     // FA & CA attack modifiers are always defined, even if they are null or zero
-    const faAtkMod = parseInt(actorData.fa) > 0 ? `+${parseInt(actorData.fa)}` : `${parseInt(actorData.fa)}`;
-    const caAtkMod = parseInt(actorData.ca) > 0 ? `+${parseInt(actorData.ca)}` : `${parseInt(actorData.ca)}`;
+    const formattedFaAtkMod = parseInt(actorData.fa) > 0 ? `+${parseInt(actorData.fa)}` : `${parseInt(actorData.fa)}`;
+    const formattedCaAtkMod = parseInt(actorData.ca) > 0 ? `+${parseInt(actorData.ca)}` : `${parseInt(actorData.ca)}`;
 
     // Conditional mods override the base item attack mod if applicable
     const conditionalMods = (itemData?.conditionalMods && Array.isArray(itemData?.conditionalMods)) ? this._getApplicableConditionalMods(itemData, actorData, targetData) : [];
@@ -47,24 +53,40 @@ export class Hyp3eDice {
     const itemAtkMod = sumConditionalMods !== 0 ? sumConditionalMods : (itemData?.atkMod ? parseInt(itemData?.atkMod) : 0);
 
     // Check if the weapon attack has Master or Grandmaster flags set
-    if (actorData?.weaponProficiencies) {
-      const actorMastery = actorData?.weaponProficiencies.find(w => w.weapon == itemData.baseWeapon)?.mastery ?? 0;
-      if (itemData.wpnGrandmaster) {
-          masteryMod = 2;
-      } else if (itemData.wpnMaster) {
-          masteryMod = 1;
-      } else {
-        masteryMod = actorMastery;
-      }
-    }
+    const masteryMod = this.getWeaponMasteryMod(actorData, itemData);
+
+    // Get the ammunition attack mod if one exists. 
+    //  Ammunition attack mod must be included in its name, e.g. "Arrow +1" or "Bolt -2"
+    const ammoMods = (ammoData?.realName && ammoData.realName !== "") 
+      ? this._parseItemMod(ammoData.realName) 
+      : {};
+
+    // Ammo conditional modifiers, replaces existing ammo attack mod if applicable
+    const ammoConditionalMods = (ammoData?.conditionalMods && Array.isArray(ammoData?.conditionalMods)) ? this._getApplicableConditionalMods(ammoData, actorData, targetData) : [];
+    Hyp3eLogger.info("Hyp3eDice buildAttackFormula", `Ammunition conditional mods:`, ammoConditionalMods);
+    const sumAmmoConditionalMods = ammoConditionalMods.reduce((sum, mod) => sum + parseInt(mod.attack), 0);
+
+    // Set the ammo attack mod, either conditional or base ammo mod. 
+    //  If neither exists, default to 0.
+    const ammoAtkMod = sumAmmoConditionalMods !== 0 
+      ? sumAmmoConditionalMods 
+      : (ammoMods?.atkMod 
+          ? parseInt(ammoMods.atkMod) 
+          : 0);
+
+
+    /**************************************************************************
+     * Begin building the attack roll formula from the relevant parts, 
+     * and construct the debug table.
+     *************************************************************************/
 
     // All items start with their basic attack formula.
     //   For weapons, this includes the item attack mod, FA, and ST or DX mod.
-    //     There may also be an item mod for magic ammunition.
+    //     There may also be another item mod for magic ammunition.
     //   For spells with attack rolls, it might include FA, and ST or DX mods.
     //   For grenade-like items, it only includes the DX mod.
     let tmpAtkRollParts = rollData.roll.split("+");
-    atkRollParts = tmpAtkRollParts.map(str => {
+    let atkRollParts = tmpAtkRollParts.map(str => {
       const s = str.trim();
       return s.startsWith("+") ? s.slice(1) : s;
     });
@@ -90,9 +112,10 @@ export class Hyp3eDice {
         }
       })
     }
+
     // Start setting up the debug attack roll table & array
-    debugAtkRollFormula = "<b>Attack formula elements:</b><table class='chat-table'>";
-    debugAtkRollParts = [...atkRollParts];
+    let debugAtkRollFormula = "<b>Attack formula elements:</b><table class='chat-table'>";
+    let debugAtkRollParts = [...atkRollParts];
     // Take the first element in the debug array and wrap it in the table html
     debugAtkRollParts[0] = `<tr><td>${debugAtkRollParts[0]}</td><td>${atkRollParts[0]}</td></tr>`;
     Hyp3eLogger.info("Hyp3eDice buildAttackFormula", "Debug attack roll parts:", debugAtkRollParts);
@@ -116,19 +139,7 @@ export class Hyp3eDice {
         debugAtkRollParts.push(`<tr><td>Item Atk Mod</td><td>${itemAtkModStr}</td></tr>`);
       }
     }
-
     // Apply the ammunition attack mod if applicable
-    const ammoMods = (ammoData?.realName && ammoData.realName !== "") ? this._parseItemMod(ammoData.realName) : {};
-    let ammoAtkMod = ammoMods?.atkMod ? parseInt(ammoMods.atkMod) : 0;
-
-    // Ammo conditional modifiers, replaces existing ammo attack mod if applicable
-    const ammoConditionalMods = (ammoData?.conditionalMods && Array.isArray(ammoData?.conditionalMods)) ? this._getApplicableConditionalMods(ammoData, actorData, targetData) : [];
-    Hyp3eLogger.info("Hyp3eDice buildAttackFormula", `Ammunition conditional mods:`, ammoConditionalMods);
-    const sumAmmoConditionalMods = ammoConditionalMods.reduce((sum, mod) => sum + parseInt(mod.attack), 0);
-    if (sumAmmoConditionalMods !== 0) {
-      ammoAtkMod = sumAmmoConditionalMods;
-    }
-
     if (ammoAtkMod !== 0) {
       const ammoAtkModStr = ammoAtkMod > 0 ? `+${ammoAtkMod}` : `${ammoAtkMod}`;
       if (atkRollParts.length > 1) {
@@ -161,7 +172,7 @@ export class Hyp3eDice {
 
         // Add Fighting Ability, even if it's zero
         atkRollParts.push(actorData.fa);
-        debugAtkRollParts.push(`<tr><td>Fighting Ability</td><td>${faAtkMod}</td></tr>`)
+        debugAtkRollParts.push(`<tr><td>Fighting Ability</td><td>${formattedFaAtkMod}</td></tr>`)
 
         // Characters add ST or DX mods based on what the formula already has in it.
         //   We do this because some people may have custom formulas that don't 
@@ -194,11 +205,11 @@ export class Hyp3eDice {
       // Spell attack formulas are so bespoke, we need to handle each variable separately
       if (atkRollParts.includes("@ca")) {
         atkRollParts[atkRollParts.indexOf("@ca")] = actorData.ca
-        debugAtkRollParts[debugAtkRollParts.indexOf("@ca")] = `<tr><td>Casting Ability</td><td>${caAtkMod}</td></tr>`
+        debugAtkRollParts[debugAtkRollParts.indexOf("@ca")] = `<tr><td>Casting Ability</td><td>${formattedCaAtkMod}</td></tr>`
       }
       if (atkRollParts.includes("@fa")) {
         atkRollParts[atkRollParts.indexOf("@fa")] = actorData.fa
-        debugAtkRollParts[debugAtkRollParts.indexOf("@fa")] = `<tr><td>Fighting Ability</td><td>${faAtkMod}</td></tr>`
+        debugAtkRollParts[debugAtkRollParts.indexOf("@fa")] = `<tr><td>Fighting Ability</td><td>${formattedFaAtkMod}</td></tr>`
       }
       if (atkRollParts.includes("@str.atkMod")) {
         atkRollParts[atkRollParts.indexOf("@str.atkMod")] = actorData.str?.atkMod ? actorData.str?.atkMod : 0;
@@ -295,12 +306,18 @@ export class Hyp3eDice {
     Hyp3eLogger.info("Hyp3eDice buildDamageFormula", `Actor data:`, actorData);
 
     // Format these output strings for later
-    let formattedStrDmgMod = "0";
+    // let formattedStrDmgMod = "0";
+
+    /**************************************************************************
+     * Gather & format damage modifiers for the damage roll
+     *************************************************************************/
 
     // Does the Actor have a Str stat for damage modifiers?
-    if (actorData?.str?.dmgMod !== undefined) {
-      formattedStrDmgMod = parseInt(actorData.str.dmgMod) > 0 ? `+${parseInt(actorData.str.dmgMod)}` : `${parseInt(actorData.str.dmgMod)}`;
-    }
+    const formattedStrDmgMod = actorData?.str?.dmgMod !== undefined 
+      ? (parseInt(actorData.str.dmgMod) > 0 
+        ? `+${parseInt(actorData.str.dmgMod)}` 
+        : `${parseInt(actorData.str.dmgMod)}`) 
+      : "0";
 
     // FA and CA are always defined, even if they are null or zero. These are not 
     //  normally used in damage formulas, but we want to support them in case a 
@@ -314,19 +331,27 @@ export class Hyp3eDice {
     // Sum applicable conditional mods to a single number
     const sumConditionalMods = conditionalMods.reduce((sum, mod) => sum + parseInt(mod.damage), 0);
 
-    // Conditional mods override base weapon modifier if applicable. If neither exists, default to 0.
-    const itemDmgMod = sumConditionalMods !== 0 ? sumConditionalMods : (itemData?.dmgMod ? parseInt(itemData.dmgMod) : 0);
+    // Conditional mods override base weapon modifier if applicable.
+    //  If neither exists, default to 0.
+    const itemDmgMod = sumConditionalMods !== 0 
+      ? sumConditionalMods 
+      : (itemData?.dmgMod 
+        ? parseInt(itemData.dmgMod) 
+        : 0);
 
     // Ammo conditional modifiers, replaces existing ammo damage mod and/or dice if applicable
-    const ammoConditionalMods = (ammoData?.conditionalMods && Array.isArray(ammoData?.conditionalMods)) ? this._getApplicableConditionalMods(ammoData, actorData, targetData) : [];
+    const ammoConditionalMods = (ammoData?.conditionalMods && Array.isArray(ammoData?.conditionalMods)) 
+      ? this._getApplicableConditionalMods(ammoData, actorData, targetData) 
+      : [];
     Hyp3eLogger.info("Hyp3eDice buildDamageFormula", `Ammunition conditional mods:`, ammoConditionalMods);
 
     // Base damage type is either the ammo damage type (if it exists and is not 
-    //  "basic") or the item damage type. If neither exists, default to "Basic".
+    //  "basic") or the item damage type. If neither exists, fail over to "basic".
     const baseDmgType = (ammoData?.dmgType && ammoData.dmgType.toLowerCase() !== "basic") 
-      ? CONFIG.HYP3E.damageTypes[ammoData.dmgType] 
-      : CONFIG.HYP3E.damageTypes[itemData.dmgType] || "Basic";
-    const baseIcon = CONFIG.HYP3E.damageTypeIcons[baseDmgType.toLowerCase()];
+      ? ammoData.dmgType 
+      : itemData.dmgType || "basic";
+    const baseDmgLabel = CONFIG.HYP3E.damageTypes[baseDmgType] || "Basic";
+    const baseIcon = CONFIG.HYP3E.damageTypeIcons[baseDmgType] || CONFIG.HYP3E.damageTypeIcons["basic"];
     dmgIcons.push(`<span>${baseIcon}</span>`);
 
     // Check for additional damage types, to be used later
@@ -350,50 +375,55 @@ export class Hyp3eDice {
     let damageGroups = [];  // Damage array for 1H groups
     let damageGroups2h = [];  // Damage array for 2H groups
 
-    // let damageFormula1h = itemData.damage;
+    // 1-hand and 2-hand damage formulas may be overwritten later by conditional 
+    //  damage formulas, so we need to store them in variables.
+    //  Also, ammo damage formulas override the weapon's damage formula.
     let damageFormula1h = (ammoData?.damage && ammoData.damage !== "") 
       ? ammoData.damage 
       : itemData.damage;
+    let damageFormula2h = itemData?.damage2h || "";
 
-    // If a conditional damage formula exists, replace the base formula with that.
-    //  Note that it is possible to have multiple conditional damage formulas, 
+    // If conditional damage formulas exist, replace the base formulas with those.
+    //  Note that it is possible to have multiple conditional damage configurations, 
     //  but we will only use the last match in the array. It is incumbent on the 
-    //  GM to ensure that conditional damage formulas are mutually exclusive.
+    //  GM to ensure that conditional damage configurations are mutually exclusive.
     conditionalMods.forEach((mod) => {
       if (mod.dmgFormula && mod.dmgFormula !== "") {
         damageFormula1h = mod.dmgFormula;
       }
+      if (mod.dmgFormula2h && mod.dmgFormula2h !== "") {
+        damageFormula2h = mod.dmgFormula2h;
+      }
     });
 
     // Ammo conditional damage formula overrides the weapon's damage dice if applicable. 
-    //  Note that it is possible to have multiple conditional damage formulas, but 
+    //  Note that it is possible to have multiple conditional damage configurations, but 
     //  we will only use the last match in the array. It is incumbent on the GM to 
-    //  ensure that conditional damage formulas are mutually exclusive.
+    //  ensure that conditional damage configurations are mutually exclusive.
     ammoConditionalMods.forEach((mod) => {
       if (mod.dmgFormula && mod.dmgFormula !== "") {
         damageFormula1h = mod.dmgFormula;
       }
     });
 
+
+    /**************************************************************************
+     * Begin building the damage roll formula from the relevant parts, 
+     * and construct the debug table.
+     *************************************************************************/
+
     // All items start with the base damage formula
     dmgRollParts.push(damageFormula1h);
 
     // Add the debug message header and first table row
     debugDmgRollParts.push(`<b>Damage formula elements:</b><table class="chat-table">`);
-    debugDmgRollParts.push(`<tr><td>${baseDmgType} Dmg</td><td>${damageFormula1h}</td></tr>`);
+    debugDmgRollParts.push(`<tr><td>${baseDmgLabel} Dmg</td><td>${damageFormula1h}</td></tr>`);
 
     // Do we have 2-handed damage?
-    let damageFormula2h = itemData?.damage2h || "";
     if (damageFormula2h !== "") {
-      // If a conditional damage formula exists, replace the base formula with that
-      conditionalMods.forEach((mod) => {
-        if (mod.dmgFormula2h && mod.dmgFormula2h !== "") {
-          damageFormula2h = mod.dmgFormula2h;
-        }
-      });
       dmgRoll2Parts.push(damageFormula2h);
       debugDmgRoll2Parts.push(`<b>Damage formula elements:</b><table class="chat-table">`);
-      debugDmgRoll2Parts.push(`<tr><td>${baseDmgType} Dmg</td><td>${damageFormula2h}</td></tr>`);
+      debugDmgRoll2Parts.push(`<tr><td>${baseDmgLabel} Dmg</td><td>${damageFormula2h}</td></tr>`);
     }
 
     // Reformat the item damage string for commonly-used variables
@@ -406,7 +436,7 @@ export class Hyp3eDice {
         debugDmgRollParts[1] = debugDmgRollParts[1].replace(strDmgModRegex, "");
         debugDmgRollParts.push(`<tr><td>ST Dmg Mod</td><td>${formattedStrDmgMod}</td></tr>`);
       } else {
-        // NPCs/monsters don't have a ST attribute, so blank out that variable
+        // NPCs/monsters don't have a ST attribute, so remove that variable
         dmgRollParts[0] = dmgRollParts[0].replace(strDmgModRegex, "");
         debugDmgRollParts[1] = debugDmgRollParts[1].replace(strDmgModRegex, "");
         debugDmgRollParts.push(`<tr><td>ST Dmg Mod</td><td>0</td></tr>`);
@@ -414,16 +444,15 @@ export class Hyp3eDice {
     }
     if (damageFormula2h !== "") {
       if (debugDmgRoll2Parts[1].match(strDmgModRegex) > "") {
-        // if (actorData?.actorType == "character") {
         if (actorData?.str?.dmgMod !== undefined) {
           dmgRoll2Parts[0] = dmgRoll2Parts[0].replace(strDmgModRegex, `+ ${actorData.str.dmgMod}`);
           debugDmgRoll2Parts[1] = debugDmgRoll2Parts[1].replace(strDmgModRegex, "");
           debugDmgRoll2Parts.push(`<tr><td>ST Dmg Mod</td><td>${formattedStrDmgMod}</td></tr>`);
         } else {
-          // NPCs/monsters don't have a ST attribute, so blank out that variable
-          dmgRollParts[0] = dmgRollParts[0].replace(strDmgModRegex, "");
-          debugDmgRollParts[1] = debugDmgRollParts[1].replace(strDmgModRegex, "");
-          debugDmgRollParts.push(`<tr><td>ST Dmg Mod</td><td>0</td></tr>`);
+          // NPCs/monsters don't have a ST attribute, so remove that variable
+          dmgRoll2Parts[0] = dmgRoll2Parts[0].replace(strDmgModRegex, "");
+          debugDmgRoll2Parts[1] = debugDmgRoll2Parts[1].replace(strDmgModRegex, "");
+          debugDmgRoll2Parts.push(`<tr><td>ST Dmg Mod</td><td>0</td></tr>`);
         }
       }
     }
@@ -439,7 +468,7 @@ export class Hyp3eDice {
       debugDmgRollParts[1] = debugDmgRollParts[1].replace(faRegex, "");
       debugDmgRollParts.push(`<tr><td>Fighting Ability</td><td>${faDmgMod}</td></tr>`);
     }
-    if (itemData.damage2h) {
+    if (damageFormula2h !== "") {
       if (debugDmgRoll2Parts[1].match(faRegex) > "") {
         dmgRoll2Parts[0] = dmgRoll2Parts[0].replace(faRegex, `+ ${actorData.fa}`);
         debugDmgRoll2Parts[1] = debugDmgRoll2Parts[1].replace(faRegex, "");
@@ -458,7 +487,7 @@ export class Hyp3eDice {
       debugDmgRollParts[1] = debugDmgRollParts[1].replace(caRegex, "");
       debugDmgRollParts.push(`<tr><td>Casting Ability</td><td>${caDmgMod}</td></tr>`);
     }
-    if (itemData.damage2h) {
+    if (damageFormula2h !== "") {
       if (debugDmgRoll2Parts[1].match(caRegex) > "") {
         dmgRoll2Parts[0] = dmgRoll2Parts[0].replace(caRegex, `+ ${actorData.ca}`);
         debugDmgRoll2Parts[1] = debugDmgRoll2Parts[1].replace(caRegex, "");
@@ -471,7 +500,7 @@ export class Hyp3eDice {
       const itemDmgModStr = itemDmgMod > 0 ? `+${itemDmgMod}` : `${itemDmgMod}`;
       dmgRollParts.push(itemDmgMod);
       debugDmgRollParts.push(`<tr><td>Item Dmg Mod</td><td>${itemDmgModStr}</td></tr>`);
-      if (itemData.damage2h) {
+      if (damageFormula2h !== "") {
         dmgRoll2Parts.push(itemDmgMod);
         debugDmgRoll2Parts.push(`<tr><td>Item Dmg Mod</td><td>${itemDmgModStr}</td></tr>`);
       }
@@ -495,7 +524,7 @@ export class Hyp3eDice {
       dmgRollParts.push(ammoDmgMod);
       debugDmgRollParts.push(`<tr><td>Ammo Dmg Mod</td><td>${ammoDmgModStr}</td></tr>`);
       // I can't imagine any missile weapons that would have 2-handed damage, but just in case...
-      if (itemData.damage2h) {
+      if (damageFormula2h !== "") {
         dmgRoll2Parts.push(ammoDmgMod);
         debugDmgRoll2Parts.push(`<tr><td>Ammo Dmg Mod</td><td>${ammoDmgModStr}</td></tr>`);
       }
@@ -507,7 +536,7 @@ export class Hyp3eDice {
       if (actorData?.str?.dmgMod !== undefined) {
         dmgRollParts.push(formattedStrDmgMod.replace("+", ""));
         debugDmgRollParts.push(`<tr><td>ST Dmg Mod</td><td>${formattedStrDmgMod}</td></tr>`);
-        if (itemData.damage2h) {
+        if (damageFormula2h !== "") {
           dmgRoll2Parts.push(formattedStrDmgMod.replace("+", ""));
           debugDmgRoll2Parts.push(`<tr><td>ST Dmg Mod</td><td>${formattedStrDmgMod}</td></tr>`);
         }
@@ -521,11 +550,10 @@ export class Hyp3eDice {
       const hasStrVar = baseFormula.includes("@str.dmgMod");
 
       if (!hasStrVar) {
-        // if (actorData?.actorType === "character") {
         if (actorData?.str?.dmgMod !== undefined) {
           dmgRollParts.push(formattedStrDmgMod.replace("+", ""));
           debugDmgRollParts.push(`<tr><td>ST Dmg Mod (annotation)</td><td>${formattedStrDmgMod}</td></tr>`);
-          if (itemData.damage2h) {
+          if (damageFormula2h !== "") {
             dmgRoll2Parts.push(formattedStrDmgMod.replace("+", ""));
             debugDmgRoll2Parts.push(`<tr><td>ST Dmg Mod (annotation)</td><td>${formattedStrDmgMod}</td></tr>`);
           }
@@ -534,23 +562,13 @@ export class Hyp3eDice {
     }
 
     // Check if the weapon attack has Master or Grandmaster flags set
-    let masteryMod = 0;
-    if (actorData?.weaponProficiencies) {
-      const actorMastery = actorData?.weaponProficiencies.find(w => w.weapon == itemData.baseWeapon)?.mastery ?? 0;
-      if (itemData.wpnGrandmaster) {
-        masteryMod = 2;
-      } else if (itemData.wpnMaster) {
-        masteryMod = 1;
-      } else {
-        masteryMod = actorMastery;
-      }
-    }
+    const masteryMod = this.getWeaponMasteryMod(actorData, itemData);
 
     // Add Weapon Mastery mod, if applicable
     if (masteryMod > 0) {
       dmgRollParts.push(masteryMod)
       debugDmgRollParts.push(`<tr><td>Mastery Mod</td><td>+${masteryMod}</td></tr>`)
-      if (itemData.damage2h) {
+      if (damageFormula2h !== "") {
         dmgRoll2Parts.push(masteryMod)
         debugDmgRoll2Parts.push(`<tr><td>Mastery Mod</td><td>+${masteryMod}</td></tr>`)
       }
@@ -561,7 +579,7 @@ export class Hyp3eDice {
       const tempDmgMod = parseInt(actorData.tempDmgMod) > 0 ? `+${parseInt(actorData.tempDmgMod)}` : `${parseInt(actorData.tempDmgMod)}`;
       dmgRollParts.push(tempDmgMod.replace("+", ""))
       debugDmgRollParts.push(`<tr><td>Effect Mod</td><td>${tempDmgMod}</td></tr>`)
-      if (itemData.damage2h) {
+      if (damageFormula2h !== "") {
         dmgRoll2Parts.push(tempDmgMod.replace("+", ""))
         debugDmgRoll2Parts.push(`<tr><td>Effect Mod</td><td>${tempDmgMod}</td></tr>`)
       }
@@ -585,7 +603,7 @@ export class Hyp3eDice {
         dmgRollParts.push(opt.damage);
         const optionMod = parseInt(opt.damage) > 0 ? `+${parseInt(opt.damage)}` : `${parseInt(opt.damage)}`;
         debugDmgRollParts.push(`<tr><td>${opt.name}</td><td>${optionMod}</td></tr>`)
-        if (itemData.damage2h) {
+        if (damageFormula2h !== "") {
           dmgRoll2Parts.push(opt.damage)
           debugDmgRoll2Parts.push(`<tr><td>${opt.name}</td><td>${optionMod}</td></tr>`)
         }
@@ -605,7 +623,7 @@ export class Hyp3eDice {
     //     debugDmgRollParts.push(`<tr><td>${dmgType} Dmg</td><td>+${v}</td></tr>`)
     //     dmgIcons.push(`<span>${altIcon}</span>`);
 
-    //     if (itemData.damage2h) {
+    //     if (damageFormula2h !== "") {
     //       dmgRoll2Parts.push(v)
     //       debugDmgRoll2Parts.push(`<tr><td>${dmgType} Dmg</td><td>+${v}</td></tr>`)
     //     }
@@ -620,7 +638,7 @@ export class Hyp3eDice {
         debugDmgRollParts.push(`<tr><td>${dmgType} Dmg</td><td>+${addl.formula}</td></tr>`)
         dmgIcons.push(`<span>${addlIcon}</span>`);
 
-        if (itemData.damage2h) {
+        if (damageFormula2h !== "") {
           dmgRoll2Parts.push(addl.formula)
           debugDmgRoll2Parts.push(`<tr><td>${dmgType} Dmg</td><td>+${addl.formula}</td></tr>`)
         }
@@ -639,7 +657,7 @@ export class Hyp3eDice {
 
     // Finish the debug damage roll table
     debugDmgRollParts.push(`</table>`)
-    if (itemData.damage2h) { debugDmgRoll2Parts.push(`</table>`) }
+    if (damageFormula2h !== "") { debugDmgRoll2Parts.push(`</table>`) }
 
     // New: Compute term counts per part (handles if any part like damageFormula1h has multiple terms, e.g., '1d6 + 1d4')
     const termCounts = dmgRollParts.map(part => {
@@ -659,15 +677,15 @@ export class Hyp3eDice {
     // Base group
     const baseTermCount = termCounts.slice(0, numBaseParts).reduce((a, b) => a + b, 0);
     damageGroups.push({
-      dmgType: baseDmgType.toLowerCase(),
+      dmgType: baseDmgType,
       termStart: currentTermStart,
       termCount: baseTermCount,
       icon: baseIcon,
-      label: `${baseDmgType} Damage`  // e.g. "Slashing Damage", "Fire Damage"
+      label: `${baseDmgLabel} Damage`  // e.g. "Slashing Damage", "Fire Damage"
     });
     currentTermStart += baseTermCount;
 
-    // Alt damage groups
+    // Alt damage groups (LEGACY)
     // if (Object.keys(altDmgTypes).length > 0) {
     //   Object.keys(altDmgTypes).forEach((k, idx) => {
     //     const altIdx = numBaseParts + idx;
@@ -683,7 +701,8 @@ export class Hyp3eDice {
     //     currentTermStart += altTermCount;
     //   });
     // }
-    // Addl damage groups
+
+    // Addl damage groups replaces the above
     if (addlDmgTypes.length > 0) {
       addlDmgTypes.forEach((addl, idx) => {
         const addlIdx = numBaseParts + idx;
@@ -719,17 +738,17 @@ export class Hyp3eDice {
     // Repeat for 2H groups
     currentTermStart = 0;
     const baseTermCount2h = termCounts2h.slice(0, numBaseParts2h).reduce((a, b) => a + b, 0);
-    if (itemData.damage2h) {
+    if (damageFormula2h !== "") {
       damageGroups2h.push({
-        dmgType: baseDmgType.toLowerCase(),
+        dmgType: baseDmgType,
         termStart: currentTermStart,
         termCount: baseTermCount2h,
         icon: baseIcon,
-        label: `${baseDmgType} Damage`  // e.g. "Slashing Damage", "Fire Damage"
+        label: `${baseDmgLabel} Damage`  // e.g. "Slashing Damage", "Fire Damage"
       });
       currentTermStart += baseTermCount2h;
 
-      // Alt damage groups for 2H
+      // Alt damage groups for 2H (LEGACY)
       // if (Object.keys(altDmgTypes).length > 0) {
       //   Object.keys(altDmgTypes).forEach((k, idx) => {
       //     const altIdx = numBaseParts2h + idx;
@@ -745,7 +764,8 @@ export class Hyp3eDice {
       //     currentTermStart += altTermCount;
       //   });
       // }
-      // Addl damage groups for 2H
+
+      // Addl damage groups for 2H replaces the above
       if (addlDmgTypes.length > 0) {
         addlDmgTypes.forEach((addl, idx) => {
           const addlIdx = numBaseParts2h + idx;
@@ -921,6 +941,30 @@ export class Hyp3eDice {
       console.warn("Hyp3eDice resolveFormulaWithMathAsync: evaluation error", err);
       return null;
     }
+  }
+
+  /**
+   * Examine actor and item data to determine the weapon mastery modifier (0, 1, or 2).
+   * @param {*} actorData - the actor system data object
+   * @param {*} itemData - the weapon system data object
+   * @returns {Integer} masteryMod - the weapon mastery modifier (0, 1, or 2) based on actor and item data
+   */
+  static getWeaponMasteryMod(actorData, itemData) {
+    let masteryMod = 0;
+    const actorMastery = actorData?.weaponProficiencies 
+      ? actorData?.weaponProficiencies.find(w => w.weapon == itemData.baseWeapon)?.mastery ?? 0 
+      : 0;
+    // Start with item mastery flags, then fall back to actor's mastery for that 
+    //  weapon type if none are set on the item. This allows for NPCs to have mastery 
+    //  flags on their weapons, while PCs can rely on their own proficiencies.
+    if (itemData.wpnGrandmaster) {
+      masteryMod = 2;
+    } else if (itemData.wpnMaster) {
+      masteryMod = 1;
+    } else {
+      masteryMod = actorMastery;
+    }
+    return masteryMod;
   }
 
   /**
