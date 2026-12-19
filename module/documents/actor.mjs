@@ -2187,13 +2187,10 @@ export class Hyp3eActor extends Actor {
 
     // Use ammo or consumable item, and get ammo atk/dmg mods if applicable
     const { ammoData, ammoUpdated } = await this._consumeAmmoOrItem(rollResponse, item, itemData);
-    let ammoMods = {};
     if (ammoUpdated) {
       // If ammo was used, save its id in the item flags
       const ammo = this.items.get(rollResponse.ammunition);
       await item.setFlag("hyp3e", "usedAmmoId", ammo.id);
-      // Parse the ammo's attack/damage mods, if any, for later use
-      ammoMods = this._parseItemMod(ammo.name);
     }
   
     // Update dataset with final situational mods and roll mode from dialog
