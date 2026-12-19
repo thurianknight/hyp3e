@@ -407,7 +407,7 @@ export class Hyp3eActor extends Actor {
           // For Foundry v12...
           effects = this.effects
       } else if (foundry.utils.isNewerVersion(game.version, "13")) {
-          // For Foundry v13...
+          // For Foundry v13 and later...
           effects = this.allApplicableEffects()
       }
       return this.effects.map(e => e.name);
@@ -803,23 +803,53 @@ export class Hyp3eActor extends Actor {
     let damageType = "basic";
     const damageMessages = [];
     const expiredEffects = [];
+    // const applicableEffects = this.allApplicableEffects();
+    Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `Processing temporary effects on ${this.name}... applicable effects:`, Array.from(this.allApplicableEffects()));
     for (const effect of this.allApplicableEffects()) {
       if (!effect.isTemporary || effect.disabled) continue;
       const duration = effect.duration;
       const remainingRounds = effect.getFlag("hyp3e", "remainingRounds");
       // v14 supplies secondsRemaining. In v13, remaining is in seconds or combat rounds.
       const secondsLeft = duration.secondsRemaining
-        ?? ((duration.units ?? duration.type) === "seconds" ? duration.remaining : null);
+        ?? ((duration.units ?? duration.type) === "seconds" 
+              ? duration.remaining 
+              : null);
       const clockRounds = secondsLeft != null
         ? Math.ceil(secondsLeft / CONFIG.time.roundTime)
         : Math.ceil(duration.remaining ?? duration.rounds ?? Infinity);
       const roundsLeft = Math.min(remainingRounds ?? Infinity, clockRounds);
+      Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `Effect "${effect.name}" on ${this.name} has ${roundsLeft} rounds remaining (duration:`, duration, `remainingRounds flag:`, remainingRounds, `seconds left:`, secondsLeft, `clock rounds:`, clockRounds, `)`);
       if (duration.expired || roundsLeft <= 0) {
         expiredEffects.push(effect);
         continue;
       }
 
+      // Is the effect a lightSource?
+      const lightSource = effect.getFlag("hyp3e", "lightProps");
+      if (lightSource) {
+        const lightSrcName = effect.name.replace("Light Source:", "").trim();
+        const token = this.getAssociatedToken();
+        if (!token) {
+          Hyp3eLogger.warn("Hyp3eActor processTemporaryEffects", `Effect "${effect.name}" on ${this.name} has light source properties, but no associated token was found.`);
+          continue;
+        }
+        // When duration is down to 120 rounds or less, start shrinking the light radius by 1 unit per round. This is a custom feature of HYP3E.
+        if (roundsLeft <= 120) {
+          const newDimRadius = Math.round(Math.max(0, lightSource.dim * 0.8));  // Shrink radius by 20%, but not below 0
+          const newBrightRadius = Math.round(Math.max(0, lightSource.bright * 0.8));  // Shrink radius by 20%, but not below 0
+          Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${this.name} light source from effect "${effect.name}" shrunk to radius ${newDimRadius}`);
+          // Update the token's light source properties
+          await token?.update({ "light.dim": newDimRadius, "light.bright": newBrightRadius });
+          // Send a simple chat message to notify players of the light source change
+          const lightMsg = `${this.displayName}'s ${lightSrcName} is starting to flicker and grow dim...`;
+          sendSimpleChat(this, "", lightMsg);
+        }
+      }
+
+      // What changes are actually being applied, if any?
       const changes = effect.system?.changes ?? effect.changes ?? [];
+
+      // Process persistent damage effects, if any
       const persistentDamage = changes.find(change => change.key === "system.tempPersistentDamage");
       if (!persistentDamage) continue;
 
@@ -837,7 +867,7 @@ export class Hyp3eActor extends Actor {
       damageMessages.push(`${this.displayName} takes ${effectDamage} ${damageType} damage!`);
     }
 
-    // Apply total damage once
+    // Apply total damage from all effects at once
     if (totalDamage > 0) {
       await this.applyHealthChange(totalDamage, damageType, false);
       Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${this.name} took ${totalDamage} total damage!`);
@@ -922,6 +952,8 @@ export class Hyp3eActor extends Actor {
       await ActiveEffect.registry.refresh("roundEnd", { actors: new Set([this]) });
       return;
     }
+
+    // Foundry v13 and earlier, manually decrement remainingRounds and delete expired effects
 
     // We consider the custom flag to be authoritative when outside of combat
     const updates = [];
