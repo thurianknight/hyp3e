@@ -1012,17 +1012,25 @@ export class Hyp3eDice {
 
     for (const mod of conditionalMods) {
       Hyp3eLogger.info("Hyp3eDice _getApplicableConditionalMods", `Testing conditional mod:`, mod);
-      const condition = mod.condition;
-      if (!condition) continue; // This should never happen!
+      if (!mod.condition) continue; // This should never happen!
+
+      const condition = foundry.utils.deepClone(mod.condition);
+
+      // No systemPath? Skip this mod
+      if (!condition.systemPath || condition.systemPath === "") continue;
+
+      // If systemPath starts with "system.", remove it for getProperty
+      if (condition.systemPath.startsWith("system.")) {
+        condition.systemPath = condition.systemPath.substring(7);
+      }
 
       // Wielder or target?
       if (condition.source === "wielder") {
         if (!actorData) continue; // If no actor data, skip this mod
-        // If systemPath starts with "system.", remove it for getProperty
-        if (condition.systemPath.startsWith("system.")) {
-          condition.systemPath = condition.systemPath.substring(7);
-        }
+
         const dataValue = foundry.utils.getProperty(actorData, condition.systemPath);
+        if (!dataValue || dataValue === undefined) continue; // If no value found, skip this mod
+
         Hyp3eLogger.info("Hyp3eDice _getApplicableConditionalMods", `System path: ${condition.systemPath}, Actor value: ${dataValue}, Condition value: ${condition.value}, Operator: ${condition.operator}`);
         switch (condition.operator) {
           case "==":
@@ -1057,11 +1065,10 @@ export class Hyp3eDice {
 
       } else {  // source === "target"
         if (!targetData) continue; // If no target data, skip this mod
-        // If systemPath starts with "system.", remove it for getProperty
-        if (condition.systemPath.startsWith("system.")) {
-          condition.systemPath = condition.systemPath.substring(7);
-        }
+
         const dataValue = foundry.utils.getProperty(targetData, condition.systemPath);
+        if (!dataValue || dataValue === undefined) continue; // If no value found, skip this mod
+
         Hyp3eLogger.info("Hyp3eDice _getApplicableConditionalMods", `System path: ${condition.systemPath}, Target value: ${dataValue}, Condition value: ${condition.value}, Operator: ${condition.operator}`);
         switch (condition.operator) {
           case "==":

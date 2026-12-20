@@ -2192,7 +2192,7 @@ export class Hyp3eActor extends Actor {
       const ammo = this.items.get(rollResponse.ammunition);
       await item.setFlag("hyp3e", "usedAmmoId", ammo.id);
     }
-  
+
     // Update dataset with final situational mods and roll mode from dialog
     dataset.sitMod = rollResponse.sitMod;
     dataset.rollMode = rollResponse.rollMode;
