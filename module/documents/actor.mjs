@@ -833,16 +833,33 @@ export class Hyp3eActor extends Actor {
           Hyp3eLogger.warn("Hyp3eActor processTemporaryEffects", `Effect "${effect.name}" on ${this.name} has light source properties, but no associated token was found.`);
           continue;
         }
-        // When duration is down to 120 rounds or less, start shrinking the light radius by 1 unit per round. This is a custom feature of HYP3E.
-        if (roundsLeft <= 120) {
-          const newDimRadius = Math.round(Math.max(0, lightSource.dim * 0.8));  // Shrink radius by 20%, but not below 0
-          const newBrightRadius = Math.round(Math.max(0, lightSource.bright * 0.8));  // Shrink radius by 20%, but not below 0
+        // At this point, the turn clock has not actually been advanced yet... 
+        //  so we need to check if the effect is about to expire in the next round, 
+        //  and if so, we should shrink the light radius now.
+        // When duration is down to 2 turns or less, start shrinking the light radius
+        const firstWarning = effect.getFlag("hyp3e", "firstWarningSent");
+        const secondWarning = effect.getFlag("hyp3e", "secondWarningSent");
+        if (roundsLeft <= 180 && roundsLeft > 120 && !firstWarning) {
+          const newDimRadius = Math.round(Math.max(0, lightSource.dim * 0.9));  // Shrink radius by 10%, but not below 0
+          const newBrightRadius = Math.round(Math.max(0, lightSource.bright * 0.9));  // Shrink radius by 10%, but not below 0
           Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${this.name} light source from effect "${effect.name}" shrunk to radius ${newDimRadius}`);
           // Update the token's light source properties
           await token?.update({ "light.dim": newDimRadius, "light.bright": newBrightRadius });
           // Send a simple chat message to notify players of the light source change
           const lightMsg = `${this.displayName}'s ${lightSrcName} is starting to flicker and grow dim...`;
           sendSimpleChat(this, "", lightMsg);
+          effect.setFlag("hyp3e", "firstWarningSent", true);  // Mark that the first warning has been sent
+        }
+        if (roundsLeft <= 120 && !secondWarning) {
+          const newDimRadius = Math.round(Math.max(0, lightSource.dim * 0.8));  // Shrink radius by 20%, but not below 0
+          const newBrightRadius = Math.round(Math.max(0, lightSource.bright * 0.8));  // Shrink radius by 20%, but not below 0
+          Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${this.name} light source from effect "${effect.name}" shrunk to radius ${newDimRadius}`);
+          // Update the token's light source properties
+          await token?.update({ "light.dim": newDimRadius, "light.bright": newBrightRadius });
+          // Send a simple chat message to notify players of the light source change
+          const lightMsg = `${this.displayName}'s ${lightSrcName} is burning low...`;
+          sendSimpleChat(this, "", lightMsg);
+          effect.setFlag("hyp3e", "secondWarningSent", true);  // Mark that the second warning has been sent
         }
       }
 
