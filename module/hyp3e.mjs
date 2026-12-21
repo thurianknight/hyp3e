@@ -1149,7 +1149,7 @@ async function createCompendiumFolders(folderDefs, parentId = null) {
 }
 
 /* -------------------------------------------- */
-/*  Group Initiative socket functions           */
+/*  Custom socket functions                     */
 /* -------------------------------------------- */
 
 export function registerHyp3eSockets() {

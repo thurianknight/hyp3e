@@ -834,12 +834,12 @@ export class Hyp3eActor extends Actor {
           continue;
         }
         // At this point, the turn clock has not actually been advanced yet... 
-        //  so we need to check if the effect is about to expire in the next round, 
-        //  and if so, we should shrink the light radius now.
-        // When duration is down to 2 turns or less, start shrinking the light radius
+        //  so we need to check if the effect is about to expire in the next turn 
+        //  or round, and if so, then we shrink the light radius.
+        // When time remaining is 2 turns (20 minutes) or less, start shrinking the light radius.
         const firstWarning = effect.getFlag("hyp3e", "firstWarningSent");
         const secondWarning = effect.getFlag("hyp3e", "secondWarningSent");
-        if (roundsLeft <= 180 && roundsLeft > 120 && !firstWarning) {
+        if (roundsLeft-roundCount <= 120 && roundsLeft-roundCount > 60 && !firstWarning) {
           const newDimRadius = Math.round(Math.max(0, lightSource.dim * 0.9));  // Shrink radius by 10%, but not below 0
           const newBrightRadius = Math.round(Math.max(0, lightSource.bright * 0.9));  // Shrink radius by 10%, but not below 0
           Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${this.name} light source from effect "${effect.name}" shrunk to radius ${newDimRadius}`);
@@ -850,7 +850,7 @@ export class Hyp3eActor extends Actor {
           sendSimpleChat(this, "", lightMsg);
           effect.setFlag("hyp3e", "firstWarningSent", true);  // Mark that the first warning has been sent
         }
-        if (roundsLeft <= 120 && !secondWarning) {
+        if (roundsLeft-roundCount <= 60 && !secondWarning) {
           const newDimRadius = Math.round(Math.max(0, lightSource.dim * 0.8));  // Shrink radius by 20%, but not below 0
           const newBrightRadius = Math.round(Math.max(0, lightSource.bright * 0.8));  // Shrink radius by 20%, but not below 0
           Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${this.name} light source from effect "${effect.name}" shrunk to radius ${newDimRadius}`);

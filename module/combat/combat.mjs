@@ -64,6 +64,10 @@ export class HYP3ECombat extends Combat {
     for (const combatant of this.combatants) {
       // Placeholder, nothing here for now
     }
+    // Log the current round and time
+    const currTime = game.hyp3e.calendar.formatTime(game.hyp3e.calendar.getCurrentTime());
+    Hyp3eLogger.info("HYP3ECombat _onStartRound", `Round ${this.round}, world time ${currTime}`);
+
     await super._onStartRound(context);
   }
 
@@ -83,10 +87,9 @@ export class HYP3ECombat extends Combat {
       }
     }
 
-    // Advance the clock by 10 seconds
-    // game.time.advance(10);
-    // const newTime = game.hyp3e.calendar.formatTime(game.hyp3e.calendar.getCurrentTime());
-    // Hyp3eLogger.info("HYP3ECombat _onEndRound", `Game time advanced by 10 seconds. New time: ${newTime}`);
+    // Time has already advanced at this point, so log it
+    const newTime = game.hyp3e.calendar.formatTime(game.hyp3e.calendar.getCurrentTime());
+    Hyp3eLogger.info("HYP3ECombat _onEndRound", `Game time advanced by 10 seconds. New time: ${newTime}`);
 
     // Reset/keep initiative
     switch(this.#initiativePersistence) {
