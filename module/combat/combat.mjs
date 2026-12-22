@@ -109,7 +109,7 @@ export class HYP3ECombat extends Combat {
     }
     // As of Foundry v13, super._onEndRound() actually does nothing, it's just a placeholder
     await super._onEndRound(context);
-    await this.activateCombatant(0)
+    // await this.activateCombatant(0)
   }
 
   async _onStartTurn(combatant, context) {

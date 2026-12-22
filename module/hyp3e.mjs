@@ -1064,6 +1064,17 @@ Hooks.on("preUpdateItem", async (item, update) => {
 /* -------------------------------------------- */
 /*  Date & Time-Keeping hooks                   */
 /* -------------------------------------------- */
+// Listen for world clock changes (e.g., GM advances time via combat or calendar)
+Hooks.on("updateWorldTime", (worldTime, dt, options, userId) => {
+  if (dt === 0) return; // sometimes called with no change
+  Hyp3eLogger.info("updateWorldTime", `World time advanced by ${dt} seconds, current time is now ${worldTime}.\nTriggered by user ${userId.name}`);
+  // Advance time on all scene actors
+  // const actors = new Set(canvas.tokens.placeables.map(token => token.actor).filter(Boolean));
+  // for (const actor of actors) {
+  //   if (ActiveEffect.registry) await ActiveEffect.registry.addFromParent(actor);
+  //   await actor.advanceExplorationTurn(turn);
+  // }
+});
 
 // Register Calendar hooks
 await setupCalendarHooks();

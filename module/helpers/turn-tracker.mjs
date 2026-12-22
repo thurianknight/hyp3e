@@ -13,17 +13,6 @@ async function advanceActorsForTurn(turn) {
 export async function setupTurnTrackerHooks() {
   console.log("[HYP3E] HYP3ETurnTracker: Initializing Turn Tracker hooks...");
 
-  Hooks.on("updateWorldTime", (worldTime, dt, options, userId) => {
-    if (dt === 0) return; // ignore pure set() with no change
-  
-    // Process the time advancement for all actors on the canvas
-    const actors = new Set(canvas.tokens.placeables.map(token => token.actor).filter(Boolean));
-    for (const actor of actors) {
-      actor.advanceExplorationTime(dt);
-    }
-    Hyp3eLogger.info("updateWorldTime", `World time advanced by ${dt}s → now ${worldTime}`);
-  });
-
   /**
    * Custom hook for handling exploration turn reset to 1.
    */
