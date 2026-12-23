@@ -42,6 +42,7 @@ export async function handleDamageRollButtons(html) {
   if (dmgRollElement.length === 0) return false;
 
   dmgRollElement.each((_i, b) => {
+    Hyp3eLogger.info("handleDamageRollButtons", `Damage button data:`, $(b).data());
     const baseDmgFormula = $(b).data('baseDamage');
     const dmgFormula = $(b).data('formula');
     const debugDmgRollFormula = $(b).data('debugFormula');
@@ -300,6 +301,9 @@ export async function rollDmgButton(formula, debugDmgRollFormula, baseDmgFormula
     return;
   }
 
+  const ammoId = item.system.usesAmmo ? item.getFlag("hyp3e", "usedAmmoId") : null;
+  const ammoItem = ammoId ? actor.items.get(ammoId) : null;
+
   // Determine whether to apply DR based on item & damage type
   let applyDr = getApplyDr(item.system.dmgType, item)
 
@@ -412,7 +416,7 @@ export async function rollDmgButton(formula, debugDmgRollFormula, baseDmgFormula
     sourceType: item.type,
     applyDr: applyDr,
     save: item.system.save,
-    hasEffects: item.effects.size > 0 ? true : false,
+    hasEffects: item.effects.size > 0 || ammoItem?.effects.size > 0 ? true : false,
     description: item.system.description,
     typeDamages: typeDamages
   };

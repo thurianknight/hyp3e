@@ -24,12 +24,14 @@ globalThis.Dialog = { prompt: async () => 1 };
 globalThis.ChatMessage = { create() {}, getSpeaker: () => ({}) };
 const { Hyp3eActorSheetV2 } = await import("../module/sheets/actor-sheet-v2.mjs");
 const { sellToMerchant, transferFromActor } = await import("../module/helpers/money.mjs");
+const { SOCKET_NAME, SOCKET_EVENTS } = await import("../module/helpers/constants.mjs");
 
-function inventory() {
+function inventory(overrides = {}) {
   const documents = new Map();
   documents.find = fn => [...documents.values()].find(fn);
   documents.filter = fn => [...documents.values()].filter(fn);
   const actor = {
+    isOwner: true, ...overrides,
     items: documents, system: { money: {}, buyMultiplier: 1, sellMultiplier: 1 },
     async createEmbeddedDocuments(type, sources) { return sources.map(source => add(source)); },
     async deleteEmbeddedDocuments(type, ids) {
@@ -212,5 +214,103 @@ for (const operation of [sellToMerchant, transferFromActor]) {
     await operation(receiver.actor, giver.actor, source);
     assert.equal(different.system.quantity.value, 2);
     assert.equal(matching.system.quantity.value, 3);
+    assert.equal(source.system.quantity.value, 1);
   });
 }
+
+test("an owned character transfers a whole bundle to an NPC without merging different arrows", async t => {
+  const giver = inventory({ type: "character", uuid: "Actor.giver" });
+  const receiver = inventory({ type: "npc", uuid: "Actor.receiver" });
+  const plain = receiver.add();
+  const source = giver.add({ system: {
+    realName: "Silver arrows", location: "Quiver", containerId: "bag", quantity: { value: 10, max: 10, bundle: 10 }
+  } });
+  const create = t.mock.method(receiver.actor, "createEmbeddedDocuments");
+  await receiver.sheet._onDropItem(receiver.dropOn(plain), source);
+  assert.equal(giver.actor.items.size, 0);
+  assert.equal(plain.system.quantity.value, 2);
+  const delivered = receiver.actor.items.find(item => item !== plain);
+  assert.equal(delivered.system.realName, "Silver arrows");
+  assert.equal(delivered.system.containerId, "");
+  assert.equal(delivered.system.location, "");
+  assert.deepEqual(delivered.system.quantity, { value: 10, max: 10, bundle: 10 });
+  assert.deepEqual(create.mock.calls[0].arguments[2], { hyp3eInventoryCopy: true });
+});
+
+test("transferring the last unit keeps an empty merchant listing", async () => {
+  const merchant = inventory({ type: "merchant" }), receiver = inventory();
+  const source = merchant.add({ system: { quantity: { value: 1, max: 1, bundle: 1 } } });
+  await transferFromActor(receiver.actor, merchant.actor, source);
+  assert.equal(merchant.actor.items.get(source.id), source);
+  assert.equal(source.system.quantity.value, 0);
+  assert.equal(receiver.actor.items.size, 1);
+});
+
+function socketRequests(t) {
+  const requests = [];
+  game.socket = { emit(channel, request) {
+    assert.equal(channel, SOCKET_NAME);
+    requests.push(request);
+  } };
+  t.after(() => { delete game.socket; });
+  return requests;
+}
+
+test("non-owner transfers request GM quantity updates for the matching stack only", async t => {
+  const requests = socketRequests(t);
+  const giver = inventory({ id: "giver", isOwner: false }), receiver = inventory({ id: "receiver", isOwner: false });
+  const source = giver.add();
+  receiver.add({ system: { description: "Silver" } });
+  const matching = receiver.add();
+  await transferFromActor(receiver.actor, giver.actor, source);
+  assert.deepEqual(requests, [
+    { type: SOCKET_EVENTS.UPDATE_ITEM_QTY, actorId: "giver", itemId: source.id, newQuantity: 1 },
+    { type: SOCKET_EVENTS.UPDATE_ITEM_QTY, actorId: "receiver", itemId: matching.id, newQuantity: 3 }
+  ]);
+  assert.equal(source.system.quantity.value, 2);
+  assert.equal(matching.system.quantity.value, 2);
+});
+
+test("non-owner transfers request GM deletion and a separate copy outside the old container", async t => {
+  const requests = socketRequests(t);
+  const giver = inventory({ id: "giver", isOwner: false }), receiver = inventory({ id: "receiver", isOwner: false });
+  const source = giver.add({ system: {
+    realName: "Silver arrows", containerId: "bag", location: "Quiver", quantity: { value: 1, max: 1, bundle: 1 }
+  } });
+  receiver.add();
+  await transferFromActor(receiver.actor, giver.actor, source);
+  const copy = source.toObject();
+  Object.assign(copy.system, { containerId: "", location: "" });
+  assert.deepEqual(requests, [
+    { type: SOCKET_EVENTS.DELETE_ITEM, actorId: "giver", itemId: source.id },
+    { type: SOCKET_EVENTS.CREATE_CHILD_DOC, actorId: "receiver", childType: "Item", childData: copy, hyp3eInventoryCopy: true }
+  ]);
+  assert.equal(giver.actor.items.size, 1);
+  assert.equal(receiver.actor.items.size, 1);
+});
+
+test("only the active GM uses the inventory copy flag for requested Item transfers", async t => {
+  globalThis.Hooks = { on() {}, once() {} };
+  foundry.abstract = { TypeDataModel: class {} };
+  foundry.applications.sheets.ItemSheetV2 = class {};
+  const { registerHyp3eSockets } = await import("../module/hyp3e.mjs");
+  let receive;
+  const create = t.mock.fn();
+  game.socket = { on(channel, handler) { assert.equal(channel, SOCKET_NAME); receive = handler; } };
+  game.actors = new Map([["receiver", { createEmbeddedDocuments: create }]]);
+  game.users = { activeGM: { id: "gm" } };
+  t.after(() => { delete game.socket; delete game.actors; delete game.users; });
+  registerHyp3eSockets();
+  const request = {
+    type: SOCKET_EVENTS.CREATE_CHILD_DOC, actorId: "receiver", childType: "Item",
+    childData: { name: "Arrows" }, hyp3eInventoryCopy: true, options: { keepId: true }
+  };
+  await receive(request);
+  assert.equal(create.mock.callCount(), 0);
+  game.users.activeGM = game.user;
+  await receive(request);
+  assert.deepEqual(create.mock.calls[0].arguments, ["Item", [request.childData], { hyp3eInventoryCopy: true }]);
+  await receive({ ...request, childType: "ActiveEffect" });
+  await receive({ ...request, hyp3eInventoryCopy: "true" });
+  for (const call of create.mock.calls.slice(1)) assert.equal(call.arguments[2], undefined);
+});

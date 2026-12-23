@@ -728,8 +728,8 @@ Hooks.once("ready", async function() {
   Hyp3eLogger.info("Init", `Current world time is ${game.time.worldTime} seconds since epoch.`, game.time);
 
   registerPurchaseQueries();
-  // Register combat socket listeners
-  registerCombatSockets()
+  // Register socket listeners
+  registerHyp3eSockets()
 
   // Pre-load processing
   if (game.user.isGM) {
@@ -1064,6 +1064,17 @@ Hooks.on("preUpdateItem", async (item, update) => {
 /* -------------------------------------------- */
 /*  Date & Time-Keeping hooks                   */
 /* -------------------------------------------- */
+// Listen for world clock changes (e.g., GM advances time via combat or calendar)
+Hooks.on("updateWorldTime", (worldTime, dt, options, userId) => {
+  if (dt === 0) return; // sometimes called with no change
+  Hyp3eLogger.info("updateWorldTime", `World time advanced by ${dt} seconds, current time is now ${worldTime}.\nTriggered by user ${userId.name}`);
+  // Advance time on all scene actors
+  // const actors = new Set(canvas.tokens.placeables.map(token => token.actor).filter(Boolean));
+  // for (const actor of actors) {
+  //   if (ActiveEffect.registry) await ActiveEffect.registry.addFromParent(actor);
+  //   await actor.advanceExplorationTurn(turn);
+  // }
+});
 
 // Register Calendar hooks
 await setupCalendarHooks();
@@ -1149,11 +1160,11 @@ async function createCompendiumFolders(folderDefs, parentId = null) {
 }
 
 /* -------------------------------------------- */
-/*  Group Initiative socket functions           */
+/*  Custom socket functions                     */
 /* -------------------------------------------- */
 
-export function registerCombatSockets() {
-  Hyp3eLogger.info("registerCombatSockets", `Registering combat socket events for socket ${SOCKET_NAME}...`);
+export function registerHyp3eSockets() {
+  Hyp3eLogger.info("registerHyp3eSockets", `Registering socket events for socket ${SOCKET_NAME}...`);
   game.socket.on(SOCKET_NAME, async (data) => {
     Hyp3eLogger.info("Socket Event", `Socket received:`, data);
     // Only the active GM applies privileged updates
@@ -1163,6 +1174,18 @@ export function registerCombatSockets() {
       case SOCKET_EVENTS.APPLY_GROUP_INITIATIVE:
         Hyp3eLogger.info("Socket Event", `Applying group initiative updates for combat ${data.combatId}:`, data.updates);
         await _applyGroupInitiativeAsGM(data);
+        break;
+      case SOCKET_EVENTS.UPDATE_ITEM_QTY:
+        Hyp3eLogger.info("Socket Event", `Updating item quantity for actor ${data.actorId}:`, data.newQuantity);
+        await _updateItemQtyAsGM(data);
+        break;
+      case SOCKET_EVENTS.DELETE_ITEM:
+        Hyp3eLogger.info("Socket Event", `Deleting item ${data.itemId} from actor ${data.actorId}`);
+        await _deleteItemAsGM(data);
+        break;
+      case SOCKET_EVENTS.CREATE_CHILD_DOC:
+        Hyp3eLogger.info("Socket Event", `Creating child document of type ${data.childType} for parent ${data.actorId}:`, data.childData);
+        await _createChildDocumentAsGM(data);
         break;
       default:
         Hyp3eLogger.warn("Socket Event", `Unhandled socket event type: ${data?.type}`);
@@ -1180,12 +1203,50 @@ async function _applyGroupInitiativeAsGM({ combatId, updates }) {
   }
 
   // Core path that GMs are allowed to use
-  // await combat.updateEmbeddedDocuments("Combatant", updates, {
-  //   // keep current turn stable if you need that behavior
-  //   // turn: combat.turn
-  // });
   await combat.setGroupInitiativeScore(updates.groupId, updates.initiative);
 }
+
+async function _updateItemQtyAsGM(data) {
+  Hyp3eLogger.info("_updateItemQtyAsGM", `Updating item quantity for actor ${data.actorId}:`, data.newQuantity);
+  const actor = game.actors.get(data.actorId);
+  if (!actor) {
+    Hyp3eLogger.warn("_updateItemQtyAsGM", `Actor not found for actor ${data.actorId}`);
+    return;
+  }
+  const item = actor.items.get(data.itemId);
+  if (!item) {
+    Hyp3eLogger.warn("_updateItemQtyAsGM", `Item not found for item ${data.itemId} on actor ${data.actorId}`);
+    return;
+  }
+  await item.update({ "system.quantity.value": data.newQuantity, "system.quantity.max": data.newQuantity });
+}
+
+async function _deleteItemAsGM(data) {
+  Hyp3eLogger.info("_deleteItemAsGM", `Deleting item ${data.itemId} from actor ${data.actorId}`);
+  const actor = game.actors.get(data.actorId);
+  if (!actor) {
+    Hyp3eLogger.warn("_deleteItemAsGM", `Actor not found for actor ${data.actorId}`);
+    return;
+  }
+  const item = actor.items.get(data.itemId);
+  if (!item) {
+    Hyp3eLogger.warn("_deleteItemAsGM", `Item not found for item ${data.itemId} on actor ${data.actorId}`);
+    return;
+  }
+  await item.delete();
+}
+
+async function _createChildDocumentAsGM({ actorId, childType, childData, hyp3eInventoryCopy }) {
+  Hyp3eLogger.info("_createChildDocumentAsGM", `Creating child document of type ${childType} for parent ${actorId}:`, childData);
+  const parent = game.actors.get(actorId) || game.items.get(actorId);
+  if (!parent) {
+    Hyp3eLogger.warn("_createChildDocumentAsGM", `Parent document not found for id ${actorId}`);
+    return;
+  }
+  const options = childType === "Item" && hyp3eInventoryCopy === true ? { hyp3eInventoryCopy: true } : undefined;
+  await parent.createEmbeddedDocuments(childType, [childData], options);
+}
+
 
 /* -------------------------------------------- */
 /*  Migrate system/world functions              */

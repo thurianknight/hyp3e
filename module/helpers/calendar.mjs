@@ -166,14 +166,6 @@ export class HYP3ECalendar {
     const worldTime = game.time.worldTime;
     const currentTime = this._calculateTimeFromSeconds(worldTime);
 
-    // Set the hyp3e world setting for the calendar date
-    //  For now, this will override the Foundry built-in calendar
-    // await game.settings.set("hyp3e", "calendarDate", {year, month, day});
-
-    // Get current time of day (hh:mm) so we can preserve it
-    // const currentTimeStr = game.settings.get("hyp3e", "currentTime");
-    // const [hour, minute] = currentTimeStr.split(":").map(Number);
-
     // Calculate total seconds using the NEW date + CURRENT time
     const newTotalSeconds = this._calculateSecondsSinceEpoch(year, month, day, currentTime.hour, currentTime.minute);
 
@@ -192,20 +184,6 @@ export class HYP3ECalendar {
    */
   static async advanceDay(resetTurns = false) {
     if (!game.user.isGM) return;
-
-    // let {year, month, day} = this.getCurrentDate();
-    // day++;
-    // if (day > 28) {
-    //   day = 1; month++;
-    //   if (month > 13) {
-    //     month = 1; year++;
-    //   }
-    // }
-
-    // Set the hyp3e world setting for the calendar date
-    //  For now, this will override the Foundry built-in calendar
-    // await game.settings.set("hyp3e", "calendarDate", {year, month, day});
-    // await this.setCurrentDate({ year, month, day });
 
     // Update the world time by exactly 24 hours, preserving the current time of day
     const secondsPerDay = 86400;                    // 24 * 60 * 60
@@ -230,20 +208,6 @@ export class HYP3ECalendar {
       Hyp3eLogger.warn("HYP3ECalendar retreatDay", "Only the GM can change the date.");
       return;
     }
-
-    // let {year, month, day} = this.getCurrentDate();
-    // day--;
-    // if (day < 1) {
-    //   month--;
-    //   if (month < 1) {
-    //     month = 13; year--;
-    //   }
-    //   day = 28;
-    // }
-
-    // Set the hyp3e world setting for the calendar date
-    //  For now, this will override the Foundry built-in calendar
-    // await game.settings.set("hyp3e", "calendarDate", {year, month, day});
 
     // Update the world time by exactly 24 hours, preserving the current time of day
     const secondsPerDay = -86400;                    // 24 * 60 * 60
@@ -370,7 +334,7 @@ export class HYP3ECalendar {
       if (ActiveEffect?.registry) {
         await ActiveEffect.registry.addFromParent(actor);
       }  
-      actor.advanceTime(360); // Advance by 360 rounds (1 hour) and process any time-based effects
+      await actor.advanceTime(360); // Advance by 360 rounds (1 hour) and process any time-based effects
     }
 
     // Finally we advance the world clock

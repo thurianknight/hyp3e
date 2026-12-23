@@ -2,6 +2,7 @@ import { queuePurchase } from "./merchant-checkout.mjs";
 import { Hyp3eLogger } from "./logger.mjs";
 import { canStackItems, clearItemContainer } from "./item-stacks.mjs";
 import { sendSimpleChat } from "../chat/chat.mjs"
+import { SOCKET_NAME, SOCKET_EVENTS } from "./constants.mjs";
 
 function receiveItem(actor, itemData, options = {}) {
     clearItemContainer(itemData);
@@ -553,21 +554,28 @@ export async function transferFromActor(recipient, giver, item) {
 
   // Handle max transfer qty based on giver qty on hand
   if (giverQty <= 0) {
-    return ui.notifications.warn(`${giver.displayName} has no ${itemName} in inventory.`);
+    const msg = `${giver.displayName} has no ${itemName} in inventory.`;
+    Hyp3eLogger.warn("transferFromActor", msg);
+    return ui.notifications.warn(msg);
   }
   let maxQty = giverQty;
   let bundleAmt = "";
   // Is the item sold in bundles?
-  if (item.system.quantity?.bundle && item.system.quantity.bundle > 1) {
+  const isBundled = (item.system.quantity?.bundle && item.system.quantity.bundle > 1) ? true : false;
+  if (isBundled) {
     bundleAmt = `bundles of ${item.system.quantity.bundle}`;
     maxQty = Math.floor(giverQty / item.system.quantity.bundle);
   }
 
   if (maxQty <= 0) {
-    if (item.system.quantity?.bundle && item.system.quantity.bundle > 1) {
-      return ui.notifications.warn(`${giver.displayName} does not have a full bundle of ${itemName} to transfer!`);
+    if (isBundled) {
+      const msg = `${giver.displayName} does not have a full bundle of ${itemName} to transfer.`;
+      Hyp3eLogger.warn("transferFromActor", msg);
+      return ui.notifications.warn(msg);
     } else {
-      return ui.notifications.warn(`${giver.displayName} has no ${itemName} to transfer!`);
+      const msg = `${giver.displayName} has no ${itemName} to transfer.`;
+      Hyp3eLogger.warn("transferFromActor", msg);
+      return ui.notifications.warn(msg);
     }
   }
 
@@ -598,14 +606,43 @@ export async function transferFromActor(recipient, giver, item) {
 
   // Adjust the giver's qty on hand
   let newGiverQty = 0;
-  if (item.system.quantity.bundle && item.system.quantity.bundle > 1) {
+  if (isBundled) {
     // For bundled items, reduce qty based on number of bundles transferred
     const unitsTransferred = qty * item.system.quantity.bundle;
     newGiverQty = Math.ceil(giverQty - unitsTransferred, 0);
   } else {
     newGiverQty = Math.ceil(giverQty - qty, 0);
   }
-  await item.update({ "system.quantity.value": newGiverQty });
+  if (newGiverQty <= 0 && giver.type !== "merchant") { // Non-merchant giver transferred it all
+    if (giver.isOwner) {
+      await item.delete();
+    } else {
+      const msg = `Requesting GM to delete giver's ${itemName} since all were transferred.`;
+      Hyp3eLogger.info("transferFromActor", msg);
+      // Send a socket request to the GM to update the item on behalf of the user
+      await game.socket.emit(SOCKET_NAME, {
+        type: SOCKET_EVENTS.DELETE_ITEM,
+        itemId: item.id,
+        actorId: giver.id
+      });
+    }
+  } else {  // Giver still has some left, update qty (and merchants keep 0 qty items in inventory)
+    if (giver.isOwner) {
+      const msg = `Adjusting giver's quantity of ${itemName} to ${newGiverQty}.`;
+      Hyp3eLogger.info("transferFromActor", msg);
+      await item.update({ "system.quantity.value": newGiverQty });
+    } else {
+      const msg = `Requesting GM to adjust giver's quantity of ${itemName} to ${newGiverQty}.`;
+      Hyp3eLogger.info("transferFromActor", msg);
+      // Send a socket request to the GM to update the item on behalf of the user
+      await game.socket.emit(SOCKET_NAME, {
+        type: SOCKET_EVENTS.UPDATE_ITEM_QTY,
+        itemId: item.id,
+        actorId: giver.id,
+        newQuantity: newGiverQty
+      });
+    }
+  }
 
   // Transferred armor, shields and weapons are delivered individually.
   const existing = recipient.items.find(i =>
@@ -616,15 +653,30 @@ export async function transferFromActor(recipient, giver, item) {
   if (existing) {
     let newQty = 0;
     let bundlesOf = "";
-    if (item.system.quantity.bundle && item.system.quantity.bundle > 1) {
+    if (isBundled) {
       // For bundled items, increase qty based on number of bundles transferred
       bundlesOf = `bundle(s) of ${item.system.quantity.bundle}`;
-      const unitsTaken = qty * item.system.quantity.bundle;
-      newQty = toNumber(existing.system.quantity.value) + unitsTaken;
+      const unitsReceived = qty * item.system.quantity.bundle;
+      newQty = toNumber(existing.system.quantity.value) + unitsReceived;
     } else {
       newQty = toNumber(existing.system.quantity.value) + qty;
     }
-    await existing.update({ "system.quantity.value": newQty, "system.quantity.max": newQty });
+    // Does the user have permission to update the actor/item?
+    if (recipient.isOwner) {
+      const msg = `Adjusting recipient's quantity of ${itemName} to ${newQty}.`;
+      Hyp3eLogger.info("transferFromActor", msg);
+      await existing.update({ "system.quantity.value": newQty, "system.quantity.max": newQty });
+    } else {
+      const msg = `Requesting GM to update recipient's quantity of ${itemName} to ${newQty}.`;
+      Hyp3eLogger.info("transferFromActor", msg);
+      // Send a socket request to the GM to update the item on behalf of the user
+      await game.socket.emit(SOCKET_NAME, {
+        type: SOCKET_EVENTS.UPDATE_ITEM_QTY,
+        itemId: existing.id,
+        actorId: recipient.id,
+        newQuantity: newQty
+      });
+    }
 
     const message = `${recipient.displayName} takes ${qty} ${bundlesOf} ${item.name}(s) (now owns ${newQty}).`;
     sendSimpleChat(recipient, "", message);
@@ -632,23 +684,39 @@ export async function transferFromActor(recipient, giver, item) {
 
   } else {
     let bundlesOf = "";
-    if (item.system.quantity.bundle && item.system.quantity.bundle > 1) {
-      // For bundled items, set qty based on number of bundles bought
+    if (isBundled) {
+      // For bundled items, set qty based on number of bundles transferred
       bundlesOf = `bundles of ${item.system.quantity.bundle}`;
-      const unitsTaken = qty * item.system.quantity.bundle;
-      itemData.system.quantity.value = unitsTaken;
-      itemData.system.quantity.max = unitsTaken;
+      const unitsReceived = qty * item.system.quantity.bundle;
+      itemData.system.quantity.value = unitsReceived;
+      itemData.system.quantity.max = unitsReceived;
     } else {
       // Normal unbundled item
       itemData.system.quantity.value = qty;
       itemData.system.quantity.max = qty;
     }
-    await receiveItem(recipient, itemData);
+    // Does the user have permission to create a child doc on the actor?
+    if (recipient.isOwner) {
+      const msg = `Creating new item for recipient: ${itemName} with quantity ${itemData.system.quantity.value}.`;
+      Hyp3eLogger.info("transferFromActor", msg, itemData);
+      await receiveItem(recipient, itemData);
+    } else {
+      const msg = `Requesting GM to create new item for recipient: ${itemName} with quantity ${itemData.system.quantity.value}.`;
+      Hyp3eLogger.info("transferFromActor", msg, itemData);
+      // Send a socket request to the GM to create the item on behalf of the user
+      clearItemContainer(itemData);
+      await game.socket.emit(SOCKET_NAME, {
+        type: SOCKET_EVENTS.CREATE_CHILD_DOC,
+        actorId: recipient.id,
+        childType: "Item",
+        childData: itemData,
+        hyp3eInventoryCopy: true
+      });
+    }
 
     const message = `${recipient.displayName} takes ${qty} ${bundlesOf} ${item.name}(s) from ${giver.displayName}.`;
     sendSimpleChat(recipient, "", message);
     ui.notifications.info(message);
-
   }
 }
 
@@ -663,7 +731,8 @@ export async function transferCoinFromActor(recipient, giver, currency) {
   const coinLabel = currency.toUpperCase();
   const coin = giver.system.money[currency];
   if (!coin) {
-    return ui.notifications.warn(`${giver.displayName} has no ${coinLabel}.`)
+    const msg = `${giver.displayName} has no ${coinLabel}.`;
+    Hyp3eLogger.warn("transferCoinFromActor", msg);
     return;
   }
   let giverAmount = toNumber(coin.value);
