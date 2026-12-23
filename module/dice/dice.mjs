@@ -1007,103 +1007,30 @@ export class Hyp3eDice {
    * @returns {Array} applicableMods - Array of applicable conditional mods
    */
   static _getApplicableConditionalMods(itemData, actorData = null, targetData = null) {
-    const conditionalMods = itemData?.conditionalMods || [];
-    const applicableMods = [];
+    const conditionalMods = itemData?.conditionalMods ?? [];
+    const scalarTypes = ["string", "number", "boolean"];
+    return conditionalMods.filter(mod => {
+      Hyp3eLogger.info("Hyp3eDice _getApplicableConditionalMods", "Testing conditional mod:", mod);
+      const condition = mod?.condition;
+      if (typeof condition?.systemPath !== "string") return false;
+      const source = condition.source === "wielder" ? actorData : targetData;
+      const path = condition.systemPath.trim().replace(/^system\./, "");
+      if (!source || !path) return false;
 
-    for (const mod of conditionalMods) {
-      Hyp3eLogger.info("Hyp3eDice _getApplicableConditionalMods", `Testing conditional mod:`, mod);
-      if (!mod.condition) continue; // This should never happen!
-
-      const condition = foundry.utils.deepClone(mod.condition);
-
-      // No systemPath? Skip this mod
-      if (!condition.systemPath || condition.systemPath === "") continue;
-
-      // If systemPath starts with "system.", remove it for getProperty
-      if (condition.systemPath.startsWith("system.")) {
-        condition.systemPath = condition.systemPath.substring(7);
+      const value = foundry.utils.getProperty(source, path);
+      // Empty fields are absent, but zero and false are valid conditions.
+      if (value === "" || !scalarTypes.includes(typeof value) || !scalarTypes.includes(typeof condition.value)) return false;
+      Hyp3eLogger.info("Hyp3eDice _getApplicableConditionalMods", `System path: ${path}, ${condition.source} value: ${value}, Condition value: ${condition.value}, Operator: ${condition.operator}`);
+      const actual = String(value).toLowerCase();
+      const expected = String(condition.value).toLowerCase();
+      switch (condition.operator) {
+        case "==": return actual === expected;
+        case "!=": return actual !== expected;
+        case "incl": return actual.includes(expected);
+        case "in": return expected.split(",").some(entry => entry.trim() === actual);
+        default: return false;
       }
-
-      // Wielder or target?
-      if (condition.source === "wielder") {
-        if (!actorData) continue; // If no actor data, skip this mod
-
-        const dataValue = foundry.utils.getProperty(actorData, condition.systemPath);
-        if (!dataValue || dataValue === undefined) continue; // If no value found, skip this mod
-
-        Hyp3eLogger.info("Hyp3eDice _getApplicableConditionalMods", `System path: ${condition.systemPath}, Actor value: ${dataValue}, Condition value: ${condition.value}, Operator: ${condition.operator}`);
-        switch (condition.operator) {
-          case "==":
-            if (dataValue.toLowerCase() == condition.value.toLowerCase()) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          case "!=":
-            if (dataValue.toLowerCase() != condition.value.toLowerCase()) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          case "incl":
-            // Check if the actor's value includes the condition value (case-insensitive)
-            if (dataValue.toLowerCase().includes(condition.value.toLowerCase())) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          case "in":
-            // Check if the actor's value is in the list of condition values (comma-separated, case-insensitive)
-            if (condition.value.toLowerCase().split(",").includes(dataValue.toLowerCase())) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          default:
-            break;
-        }
-
-      } else {  // source === "target"
-        if (!targetData) continue; // If no target data, skip this mod
-
-        const dataValue = foundry.utils.getProperty(targetData, condition.systemPath);
-        if (!dataValue || dataValue === undefined) continue; // If no value found, skip this mod
-
-        Hyp3eLogger.info("Hyp3eDice _getApplicableConditionalMods", `System path: ${condition.systemPath}, Target value: ${dataValue}, Condition value: ${condition.value}, Operator: ${condition.operator}`);
-        switch (condition.operator) {
-          case "==":
-            if (dataValue.toLowerCase() == condition.value.toLowerCase()) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          case "!=":
-            if (dataValue.toLowerCase() != condition.value.toLowerCase()) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          case "incl":
-            // Check if the target's value includes the condition value (case-insensitive)
-            if (dataValue.toLowerCase().includes(condition.value.toLowerCase())) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          case "in":
-            // Check if the target's value is in the list of condition values (comma-separated, case-insensitive)
-            if (condition.value.toLowerCase().split(",").includes(dataValue.toLowerCase())) {
-              applicableMods.push(mod);
-            }
-            break;
-
-          default:
-            break;
-        }
-      }
-    }
-
-    return applicableMods;
+    });
   }
 
 }
