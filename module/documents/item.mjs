@@ -765,6 +765,38 @@ export class Hyp3eItem extends Item {
   }
 
   /**
+   * Determine whether the item has a modifier in its name, and return if found. 
+   *  For example, "Arrows +1" would return "+1", or "+2 Bolts" would return "+2".
+   * @param {String} itemName - The name of the item to parse for a modifier.
+   * @returns {Object} - An object with atkMod and dmgMod properties, both set to the parsed modifier value (or 0 if none found).
+   */
+  _parseItemMod(itemName) {
+    let itemData = {
+      atkMod: 0,
+      dmgMod: 0
+    }
+    // Use a regex to find the attack and damage bonus
+    let mod = itemName.match(/\+(\d+)/g)
+    // Log the regex results
+    Hyp3eLogger.info("Hyp3eItem _parseItemMod", `Item mod regex: ${mod}`);
+    // If we found a modifier, parse
+    if (mod) {
+      itemData.atkMod = parseInt(mod[0].replace("+", ""))
+      itemData.dmgMod = parseInt(mod[0].replace("+", ""))
+    } else {
+      // Check for penalty, if no bonus found
+      mod = itemName.match(/\-(\d+)/g)
+      if (mod) {
+        itemData.atkMod = parseInt(mod[0])
+        itemData.dmgMod = parseInt(mod[0])
+      }
+    }
+    // Log the parsed item data
+    Hyp3eLogger.info("Hyp3eItem _parseItemMod", `Item mod data:`, itemData);
+    return itemData
+  }
+
+  /**
    * Check if this item is a light source based on its name. Return properties if found.
    * @param {*} name - Simple name of the light source, e.g. "Torch", "Lantern, Hooded", etc.
    * @returns 

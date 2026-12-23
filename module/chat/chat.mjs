@@ -55,6 +55,7 @@ export function sendRollToChat(roll, actor, label, content, rollMode) {
  * Render custom html chat message (mostly attacks and turning undead)
  * @param {*} roll - The roll object to display
  * @param {*} item - The item or ability being used
+ * @param {*} dmgObj - The damage object containing damage info
  * @param {*} actor - The actor doing the action
  * @param {*} tokenId - ID of the actor's token
  * @param {*} label - Chat message header

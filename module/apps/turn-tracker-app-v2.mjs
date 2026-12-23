@@ -79,7 +79,7 @@ export class HYP3ETurnTrackerAppV2 extends HandlebarsApplicationMixin(Applicatio
       // Listen for world clock changes (e.g., GM advances time via combat or calendar)
       Hooks.on("updateWorldTime", (worldTime, dt, options, userId) => {
         if (dt === 0) return; // sometimes called with no change
-        Hyp3eLogger.info("updateWorldTime", `World time advanced by ${dt} seconds, current time is now ${worldTime}. Triggered by user ${userId.name}`);
+        // Hyp3eLogger.info("updateWorldTime", `World time advanced by ${dt} seconds, current time is now ${worldTime}.\nTriggered by user ${userId.name}`);
         this._refreshDisplay();
       });
       HYP3ETurnTrackerAppV2._hooksRegistered = true;

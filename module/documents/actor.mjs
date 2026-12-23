@@ -407,7 +407,7 @@ export class Hyp3eActor extends Actor {
           // For Foundry v12...
           effects = this.effects
       } else if (foundry.utils.isNewerVersion(game.version, "13")) {
-          // For Foundry v13...
+          // For Foundry v13 and later...
           effects = this.allApplicableEffects()
       }
       return this.effects.map(e => e.name);
@@ -800,58 +800,91 @@ export class Hyp3eActor extends Actor {
    */
   async processTemporaryEffects(roundCount = null) {
     let totalDamage = 0;
-    let damageType = ""
-    let rawDamageRoll = ""
-    let damageMessages = [];
-    // Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `Processing temporary ActiveEffects on ${this.name}...`);
-    // Collect updates to disable expired effects
+    let damageType = "basic";
+    const damageMessages = [];
     const expiredEffects = [];
+    // const applicableEffects = this.allApplicableEffects();
+    Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `Processing temporary effects on ${this.name}... applicable effects:`, Array.from(this.allApplicableEffects()));
     for (const effect of this.allApplicableEffects()) {
+      if (!effect.isTemporary || effect.disabled) continue;
+      const duration = effect.duration;
       const remainingRounds = effect.getFlag("hyp3e", "remainingRounds");
-      if (!roundCount) {
-        roundCount = 1;
-      } else {
-        roundCount = roundCount < remainingRounds ? roundCount : Math.max(remainingRounds, 1);
+      // v14 supplies secondsRemaining. In v13, remaining is in seconds or combat rounds.
+      const secondsLeft = duration.secondsRemaining
+        ?? ((duration.units ?? duration.type) === "seconds" 
+              ? duration.remaining 
+              : null);
+      const clockRounds = secondsLeft != null
+        ? Math.ceil(secondsLeft / CONFIG.time.roundTime)
+        : Math.ceil(duration.remaining ?? duration.rounds ?? Infinity);
+      const roundsLeft = Math.min(remainingRounds ?? Infinity, clockRounds);
+      Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `Effect "${effect.name}" on ${this.name} has ${roundsLeft} rounds remaining (duration:`, duration, `remainingRounds flag:`, remainingRounds, `seconds left:`, secondsLeft, `clock rounds:`, clockRounds, `)`);
+      if (duration.expired || roundsLeft <= 0) {
+        expiredEffects.push(effect);
+        continue;
       }
-      // Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${this.name} has ${effect.name} with remaining time ${effect.duration.remaining} rounds/turns:`, effect);
-      if (effect.isTemporary && !effect.disabled) {
-        // if (effect.duration.remaining != null && effect.duration.remaining <= 0) {
-        if ((effect.duration.remaining && effect.duration.remaining <= 0) 
-            || (remainingRounds && remainingRounds <= 0)) {
-          // Effect expired, add to expiredEffects for removal
-          Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${effect.name} on ${this.name} is expired and will be removed or disabled.`);
-          expiredEffects.push(effect);
+
+      // Is the effect a lightSource?
+      const lightSource = effect.getFlag("hyp3e", "lightProps");
+      if (lightSource) {
+        const lightSrcName = effect.name.replace("Light Source:", "").trim();
+        const token = this.getAssociatedToken();
+        if (!token) {
+          Hyp3eLogger.warn("Hyp3eActor processTemporaryEffects", `Effect "${effect.name}" on ${this.name} has light source properties, but no associated token was found.`);
+          continue;
         }
-
-        // Foundry v13 vs. v14 changes how effect changes are stored
-        const effectChanges = effect?.changes || effect?.system.changes || [];
-        const persistentDamage = effectChanges.find(c => c.key === "system.tempPersistentDamage");
-        if (persistentDamage) {
-          // Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${effect.name} persistent damage:`, persistentDamage);
-
-          // Does the value string include a comma separating damage type and formula?
-          if (persistentDamage.value.includes(",")) {
-            [damageType, rawDamageRoll] = persistentDamage.value.split(",");
-          } else {
-            damageType = "basic"; // Default damage type
-            rawDamageRoll = persistentDamage.value;
-          }
-          const damageRollFormula = rawDamageRoll.replace(";", "").trim();
-
-          // Run as many times as requested/allowed
-          for (let i = 0; i < roundCount; i++) {
-            // Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `Rolling ${damageRollFormula} ${damageType} damage...`);
-            const roll = new Roll(damageRollFormula);
-            await roll.evaluate({ evaluateSync: true });
-            Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `Rolling ${effect.name} persistent ${damageType} damage... ${roll.total} HP.`, roll);
-            totalDamage += roll.total;  
-          }
-          damageMessages.push(`${this.displayName} takes ${totalDamage} ${damageType} damage!`);
+        // At this point, the turn clock has not actually been advanced yet... 
+        //  so we need to check if the effect is about to expire in the next turn 
+        //  or round, and if so, then we shrink the light radius.
+        // When time remaining is 2 turns (20 minutes) or less, start shrinking the light radius.
+        const firstWarning = effect.getFlag("hyp3e", "firstWarningSent");
+        const secondWarning = effect.getFlag("hyp3e", "secondWarningSent");
+        if (roundsLeft-roundCount <= 120 && roundsLeft-roundCount > 60 && !firstWarning) {
+          const newDimRadius = Math.round(Math.max(0, lightSource.dim * 0.9));  // Shrink radius by 10%, but not below 0
+          const newBrightRadius = Math.round(Math.max(0, lightSource.bright * 0.9));  // Shrink radius by 10%, but not below 0
+          Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${this.name} light source from effect "${effect.name}" shrunk to radius ${newDimRadius}`);
+          // Update the token's light source properties
+          await token?.update({ "light.dim": newDimRadius, "light.bright": newBrightRadius });
+          // Send a simple chat message to notify players of the light source change
+          const lightMsg = `${this.displayName}'s ${lightSrcName} is starting to flicker and grow dim...`;
+          sendSimpleChat(this, "", lightMsg);
+          effect.setFlag("hyp3e", "firstWarningSent", true);  // Mark that the first warning has been sent
+        }
+        if (roundsLeft-roundCount <= 60 && !secondWarning) {
+          const newDimRadius = Math.round(Math.max(0, lightSource.dim * 0.8));  // Shrink radius by 20%, but not below 0
+          const newBrightRadius = Math.round(Math.max(0, lightSource.bright * 0.8));  // Shrink radius by 20%, but not below 0
+          Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${this.name} light source from effect "${effect.name}" shrunk to radius ${newDimRadius}`);
+          // Update the token's light source properties
+          await token?.update({ "light.dim": newDimRadius, "light.bright": newBrightRadius });
+          // Send a simple chat message to notify players of the light source change
+          const lightMsg = `${this.displayName}'s ${lightSrcName} is burning low...`;
+          sendSimpleChat(this, "", lightMsg);
+          effect.setFlag("hyp3e", "secondWarningSent", true);  // Mark that the second warning has been sent
         }
       }
+
+      // What changes are actually being applied, if any?
+      const changes = effect.system?.changes ?? effect.changes ?? [];
+
+      // Process persistent damage effects, if any
+      const persistentDamage = changes.find(change => change.key === "system.tempPersistentDamage");
+      if (!persistentDamage) continue;
+
+      const parts = persistentDamage.value.split(",");
+      damageType = parts.length > 1 ? parts[0] : "basic";
+      const formula = (parts[1] ?? parts[0]).replace(";", "").trim();
+      const roundsToRoll = Math.min(roundCount ?? 1, roundsLeft);
+      let effectDamage = 0;
+      for (let i = 0; i < roundsToRoll; i++) {
+        const roll = new Roll(formula);
+        await roll.evaluate({ evaluateSync: true });
+        effectDamage += roll.total;
+      }
+      totalDamage += effectDamage;
+      damageMessages.push(`${this.displayName} takes ${effectDamage} ${damageType} damage!`);
     }
 
-    // Apply total damage once
+    // Apply total damage from all effects at once
     if (totalDamage > 0) {
       await this.applyHealthChange(totalDamage, damageType, false);
       Hyp3eLogger.info("Hyp3eActor processTemporaryEffects", `${this.name} took ${totalDamage} total damage!`);
@@ -936,6 +969,8 @@ export class Hyp3eActor extends Actor {
       await ActiveEffect.registry.refresh("roundEnd", { actors: new Set([this]) });
       return;
     }
+
+    // Foundry v13 and earlier, manually decrement remainingRounds and delete expired effects
 
     // We consider the custom flag to be authoritative when outside of combat
     const updates = [];
@@ -2167,8 +2202,9 @@ export class Hyp3eActor extends Actor {
       return null;
     }
 
-    const ammo = item.type === "weapon" ? this.items.get(rollResponse.ammunition) : null;
-    const ammoMods = ammo?.system.quantity?.value > 0 ? this._parseItemMod(ammo.name) : {};
+    // Both formulas need the ammunition's full system data before spending it.
+    const ammo = item.type === "weapon" && rollResponse.ammunition ? this.items.get(rollResponse.ammunition) : null;
+    const ammoData = ammo?.system.quantity?.value > 0 ? { ...ammo.system } : {};
 
     // Update dataset with final situational mods and roll mode from dialog
     dataset.sitMod = rollResponse.sitMod;
@@ -2180,7 +2216,7 @@ export class Hyp3eActor extends Actor {
     }
 
     // Build Roll Formula
-    const { formula: rollFormula, debugFormula: debugAtkRollFormula } = Hyp3eDice.buildAttackFormula(dataset, itemData, ammoMods, actorData, target?.actor?.system);
+    const { formula: rollFormula, debugFormula: debugAtkRollFormula } = Hyp3eDice.buildAttackFormula(dataset, itemData, ammoData, actorData, target?.actor?.system);
     Hyp3eLogger.info("Hyp3eActor rollAttackOrSpell", `Final attack formula:`, rollFormula);
 
     // Execute the Roll
@@ -2209,7 +2245,7 @@ export class Hyp3eActor extends Actor {
     }
     // if ((hit || isCritMiss) && item && Roll.validate(itemData.damage)) {
     if (item && Roll.validate(itemData.damage)) {
-      damageFormulas = this._prepareDamageFormulas(itemData, ammoMods, actorData, target?.actor?.system);
+      damageFormulas = this._prepareDamageFormulas(itemData, ammoData, actorData, target?.actor?.system);
       Hyp3eLogger.info("Hyp3eActor rollAttackOrSpell", `Damage formulas:`, damageFormulas);
     }
 
@@ -2754,60 +2790,66 @@ export class Hyp3eActor extends Actor {
   /**
    * Prepares damage formula strings if the attack hits.
    * @param {object} itemData - System data of the item.
-   * @param {object} ammoMods - Modifiers from ammunition.
+   * @param {object} ammoData - System data of the ammunition, if any.
    * @param {object} actorData - Roll data context.
    * @param {object} targetData - Data of the target actor, if any.
    * @returns {object} Object containing primary and secondary damage formulas {primary: {formula, debugFormula}, secondary: {formula, debugFormula}}.
    */
-  _prepareDamageFormulas(itemData, ammoMods, actorData, targetData) {
-      const dmgFormulas = {};
-      // Build primary damage formula
-      const dmgObj = Hyp3eDice.buildDamageFormula(itemData, ammoMods, actorData, targetData);
-      dmgFormulas.primary = {
-          formula: dmgObj.formula,
-          debugFormula: dmgObj.debugFormula,
-          damageGroups: dmgObj.damageGroups
-      };
-      dmgFormulas.dmgIcons = dmgObj.dmgIcons;
-      Hyp3eLogger.info("Hyp3eActor _prepareDamageFormulas", `Damage formula: ${dmgObj.formula}`);
+  _prepareDamageFormulas(itemData, ammoData, actorData, targetData) {
+    const dmgFormulas = {};
+    // Build primary damage formula
+    const dmgObj = Hyp3eDice.buildDamageFormula(itemData, ammoData, actorData, targetData);
+    dmgFormulas.primary = {
+      baseRoll: dmgObj.baseRoll,
+      formula: dmgObj.formula,
+      debugFormula: dmgObj.debugFormula,
+      damageGroups: dmgObj.damageGroups
+    };
+    dmgFormulas.dmgIcons = dmgObj.dmgIcons;
+    Hyp3eLogger.info("Hyp3eActor _prepareDamageFormulas", `Damage formula: ${dmgObj.formula}`);
 
-      // Build secondary (e.g., 2-handed) damage formula if applicable
-      if (itemData.damage2h) {
-          dmgFormulas.secondary = {
-              formula: dmgObj.formula2h,
-              debugFormula: dmgObj.debugFormula2h,
-              damageGroups: dmgObj.damageGroups2h
-          };
-          Hyp3eLogger.info("Hyp3eActor _prepareDamageFormulas", `Damage formula 2H: ${dmgObj.formula2h}`);
-      }
-      return dmgFormulas;
+    // Build secondary (e.g., 2-handed) damage formula if applicable
+    if (itemData.damage2h) {
+      dmgFormulas.secondary = {
+        baseRoll: dmgObj.baseRoll2h,
+        formula: dmgObj.formula2h,
+        debugFormula: dmgObj.debugFormula2h,
+        damageGroups: dmgObj.damageGroups2h
+      };
+      Hyp3eLogger.info("Hyp3eActor _prepareDamageFormulas", `Damage formula 2H: ${dmgObj.formula2h}`);
+    }
+    return dmgFormulas;
   }
 
-  // Parse item name to see if it has an attack/damage modifier
+  /**
+   * Determine whether an item has an attack/damage modifier in its name.
+   * @param {String} itemName - The name of the item to parse for a modifier.
+   * @returns {Object} - An object with atkMod and dmgMod properties, both set to the parsed modifier value (or 0 if none found).
+   */
   _parseItemMod(itemName) {
-      let itemData = {
-          atkMod: 0,
-          dmgMod: 0
-      }
-      // Use a regex to find the attack and damage bonus
-      let mod = itemName.match(/\+(\d+)/g)
-      // Log the regex results
-      Hyp3eLogger.info("Hyp3eActor _parseItemMod", `Item mod regex: ${mod}`);
-      // If we found a modifier, parse
+    let itemData = {
+      atkMod: 0,
+      dmgMod: 0
+    }
+    // Use a regex to find the attack and damage bonus
+    let mod = itemName.match(/\+(\d+)/g)
+    // Log the regex results
+    Hyp3eLogger.info("Hyp3eActor _parseItemMod", `Item mod regex: ${mod}`);
+    // If we found a modifier, parse
+    if (mod) {
+      itemData.atkMod = parseInt(mod[0].replace("+", ""))
+      itemData.dmgMod = parseInt(mod[0].replace("+", ""))
+    } else {
+      // Check for penalty, if no bonus found
+      mod = itemName.match(/\-(\d+)/g)
       if (mod) {
-          itemData.atkMod = parseInt(mod[0].replace("+", ""))
-          itemData.dmgMod = parseInt(mod[0].replace("+", ""))
-      } else {
-          // Check for penalty, if no bonus found
-          mod = itemName.match(/\-(\d+)/g)
-          if (mod) {
-              itemData.atkMod = parseInt(mod[0])
-              itemData.dmgMod = parseInt(mod[0])
-          }
+        itemData.atkMod = parseInt(mod[0])
+        itemData.dmgMod = parseInt(mod[0])
       }
-      // Log the parsed item data
-      Hyp3eLogger.info("Hyp3eActor _parseItemMod", `Item mod data:`, itemData);
-      return itemData
+    }
+    // Log the parsed item data
+    Hyp3eLogger.info("Hyp3eActor _parseItemMod", `Item mod data:`, itemData);
+    return itemData
   }
 
   /**
@@ -3150,6 +3192,7 @@ export class Hyp3eActor extends Actor {
       Hyp3eLogger.warn("_consumeAmmoOrItem", `Selected ammo ${ammunitionId} not found or has 0 quantity.`);
       return;
     }
+    if (ammunitionId) Hyp3eLogger.info("Hyp3eActor _consumeAmmoOrItem", `Using ammo: ${spentItem.name}`, spentItem.system);
 
     try {
       await this.updateEmbeddedDocuments("Item", [
@@ -3404,14 +3447,9 @@ export class Hyp3eActor extends Actor {
   }
 
   async advanceTime(rounds) {
-    // Process only active effects directly applied to the actor
-    for (const effect of this.effects) {
-      if (!effect.isTemporary || effect.disabled) continue; // Skip non-temporary or disabled effects
-      Hyp3eLogger.info("Hyp3eActor advanceTime", `Processing effect ${effect.name} for actor ${this.name}...`, effect);
-
-      // Simulate the passage of rounds
+    // Both methods handle all applicable effects in one pass.
+    if (this.effects.some(effect => effect.isTemporary && !effect.disabled)) {
       await this.processTemporaryEffects(rounds);
-      // Advance the temp effects round-timer and delete if expired
       await this.advanceTempEffectsTimer(rounds);
     }
 
@@ -3431,7 +3469,7 @@ export class Hyp3eActor extends Actor {
    */
   async advanceExplorationTurn(turn) {
     // Process active effects and temporary items with the passage of one turn (60 rounds)
-    this.advanceTime(60);
+    await this.advanceTime(60);
   }
 
   async retreatTime(rounds) {

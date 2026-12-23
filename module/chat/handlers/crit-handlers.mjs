@@ -104,6 +104,7 @@ export async function handleCritMissOrHitButtons(html) {
 
   if (critHitElement.length > 0) {
     critHitElement.each((_i, b) => {
+      Hyp3eLogger.info("handleCritMissOrHitButtons", `Critical hit element data:`, $(b).data());
       baseClass = $(b).data('baseClass') != "" ? $(b).data('baseClass') : "npc";
       if (baseClass != "npc") {
         baseClassLabel = baseClass.charAt(0).toUpperCase()+baseClass.substring(1)
@@ -129,6 +130,7 @@ export async function handleCritMissOrHitButtons(html) {
           sourceType:   dmgEl.data('sourceType'),
           damageGroups: dmgEl.data('damageGroups'),
         };
+        Hyp3eLogger.info("handleCritMissOrHitButtons", `Damage data:`, dmgData);
 
         // Hide separate damage button(s) — the combined button covers them
         dmgEl.hide();
@@ -424,6 +426,17 @@ async function rollCritMiss(charType, actorId, dmgData = null) {
  * Roll 1d6 to determine the critical hit multiplier for a given class, then roll
  * and send damage with that multiplier applied — combining the two separate steps
  * into a single button click.
+ * @param {*} charType - The character type (fighter, magician, cleric, thief, npc)
+ * @param {*} actorId - The actor ID of the character making the attack
+ * @param {*} formula - The base damage formula to roll (e.g. "1d6+2")
+ * @param {*} debugDmgRollFormula - The debug damage roll formula for tooltip display
+ * @param {*} baseDmgFormula - The base damage formula without any crit multipliers
+ * @param {*} damageType - The type of damage (e.g. "slashing", "fire")
+ * @param {*} itemId - The ID of the item used for the attack
+ * @param {*} itemUuid - The UUID of the item used for the attack
+ * @param {*} tokenId - The ID of the token representing the attacker
+ * @param {*} sourceType - The source type of the attack (e.g. "weapon", "spell")
+ * @param {*} damageGroups - An array of damage group objects for multi-damage rolls
  */
 async function rollCritHitWithDamage(charType, actorId, formula, debugDmgRollFormula, baseDmgFormula, damageType, itemId, itemUuid, tokenId, sourceType, damageGroups) {
   const dmg = game.i18n.localize("HYP3E.headers.damage");
