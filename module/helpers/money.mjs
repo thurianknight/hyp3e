@@ -1,7 +1,13 @@
 import { queuePurchase } from "./merchant-checkout.mjs";
 import { Hyp3eLogger } from "./logger.mjs";
+import { canStackItems, clearItemContainer } from "./item-stacks.mjs";
 import { sendSimpleChat } from "../chat/chat.mjs"
 import { SOCKET_NAME, SOCKET_EVENTS } from "./constants.mjs";
+
+function receiveItem(actor, itemData, options = {}) {
+    clearItemContainer(itemData);
+    return actor.createEmbeddedDocuments("Item", [itemData], { ...options, hyp3eInventoryCopy: true });
+}
 
 // Coin value constants (in gp-equivalents)
 export const PP_VAL = 5     // Platinum = 1:5 for gold
@@ -159,15 +165,17 @@ async function completePurchase(buyer, merchant, itemId, qty, quote) {
             await writePurchaseFields(buyer, purseChanges(debit), undo);
             await writePurchaseFields(merchant, purseChanges(adjustedPurse(merchant, cost)), undo);
         }
-        const existing = buyer.items.find(i => i.name === item.name && i.type === item.type &&
-            !i.system.isContainer && !["armor", "shield", "weapon"].includes(i.type));
+        const existing = buyer.items.find(i => !["armor", "shield", "weapon"].includes(i.type) && canStackItems(i, item));
         if (existing) {
-            const value = toNumber(existing.system.quantity.value) + units;
-            await writePurchaseFields(existing, { "system.quantity.value": value, "system.quantity.max": value }, undo);
+            const { value, max } = existing.system.quantity;
+            await writePurchaseFields(existing, {
+                "system.quantity.value": toNumber(value) + units,
+                "system.quantity.max": max === null ? null : toNumber(max) + units
+            }, undo);
         } else {
             const copy = item.toObject();
             copy._id = foundry.utils.randomID();
-            Object.assign(copy.system.quantity, { value: units, max: units });
+            Object.assign(copy.system.quantity, { value: units, max: item.system.quantity.max === null ? null : units });
             // Remember this delivery even if a hook changes its quantity or a write throws.
             undo.push(async () => {
                 const delivered = buyer.items.get(copy._id);
@@ -175,7 +183,7 @@ async function completePurchase(buyer, merchant, itemId, qty, quote) {
                 await delivered.delete();
                 if (buyer.items.has(copy._id)) throw Error("Could not remove the incomplete delivery.");
             });
-            await buyer.createEmbeddedDocuments("Item", [copy], { keepId: true });
+            await receiveItem(buyer, copy, { keepId: true });
             if (buyer.items.get(copy._id)?.system.quantity.value !== units) {
                 throw Error("Foundry did not deliver the requested quantity.");
             }
@@ -333,11 +341,7 @@ export async function sellToMerchant(merchant, seller, item) {
         await item.update({ "system.quantity.value": newSellerQty, "system.quantity.max": newSellerQty });
     }
 
-    // Check if the merchant already has this item (match by name & type)
-    const existing = merchant.items.find(i =>
-        i.name === item.name &&
-        i.type === item.type
-    );
+    const existing = merchant.items.find(i => canStackItems(i, item));
 
     // Add to merchant's existing qty or create new
     let bundlesOf = "";
@@ -369,7 +373,7 @@ export async function sellToMerchant(merchant, seller, item) {
             itemData.system.quantity.value = qty;
             itemData.system.quantity.max = qty;
         }
-        await merchant.createEmbeddedDocuments("Item", [itemData]);
+        await receiveItem(merchant, itemData);
 
         const message = `${merchant.displayName} buys ${qty} ${bundlesOf} ${item.name}(s) for ${totalPrice} gp from ${seller.displayName}.`;
         sendSimpleChat(merchant, "", message);
@@ -640,12 +644,9 @@ export async function transferFromActor(recipient, giver, item) {
     }
   }
 
-  // Check if the recipient already has this item (match by name & type)
+  // Transferred armor, shields and weapons are delivered individually.
   const existing = recipient.items.find(i =>
-    i.name === item.name &&
-    i.type === item.type &&
-    !i.system.isContainer &&
-    !['armor','shield','weapon'].includes(i.type) // Don’t merge armor, shields, or weapons
+    !['armor','shield','weapon'].includes(i.type) && canStackItems(i, item)
   );
 
   // Add to recipient's existing qty or create new
@@ -698,16 +699,18 @@ export async function transferFromActor(recipient, giver, item) {
     if (recipient.isOwner) {
       const msg = `Creating new item for recipient: ${itemName} with quantity ${itemData.system.quantity.value}.`;
       Hyp3eLogger.info("transferFromActor", msg, itemData);
-      await recipient.createEmbeddedDocuments("Item", [itemData]);
+      await receiveItem(recipient, itemData);
     } else {
       const msg = `Requesting GM to create new item for recipient: ${itemName} with quantity ${itemData.system.quantity.value}.`;
       Hyp3eLogger.info("transferFromActor", msg, itemData);
       // Send a socket request to the GM to create the item on behalf of the user
+      clearItemContainer(itemData);
       await game.socket.emit(SOCKET_NAME, {
         type: SOCKET_EVENTS.CREATE_CHILD_DOC,
         actorId: recipient.id,
         childType: "Item",
-        childData: itemData
+        childData: itemData,
+        hyp3eInventoryCopy: true
       });
     }
 

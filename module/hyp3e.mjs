@@ -1236,14 +1236,15 @@ async function _deleteItemAsGM(data) {
   await item.delete();
 }
 
-async function _createChildDocumentAsGM({ actorId, childType, childData }) {
+async function _createChildDocumentAsGM({ actorId, childType, childData, hyp3eInventoryCopy }) {
   Hyp3eLogger.info("_createChildDocumentAsGM", `Creating child document of type ${childType} for parent ${actorId}:`, childData);
   const parent = game.actors.get(actorId) || game.items.get(actorId);
   if (!parent) {
     Hyp3eLogger.warn("_createChildDocumentAsGM", `Parent document not found for id ${actorId}`);
     return;
   }
-  await parent.createEmbeddedDocuments(childType, [childData]);
+  const options = childType === "Item" && hyp3eInventoryCopy === true ? { hyp3eInventoryCopy: true } : undefined;
+  await parent.createEmbeddedDocuments(childType, [childData], options);
 }
 
 

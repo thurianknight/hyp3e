@@ -15,6 +15,8 @@ export class Hyp3eItem extends Item {
   /** @override */
   async _preCreate(data, options, user) {
     await super._preCreate(data, options, user);
+    // Inventory copies already have a real name, formula and other custom settings.
+    if (options.hyp3eInventoryCopy) return;
     Hyp3eLogger.info("Hyp3eItem _preCreate", `Starting data:`, data)
 
     // Ensure system object exists (very important!)
