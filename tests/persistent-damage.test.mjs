@@ -13,7 +13,8 @@ const { Hyp3eActor } = await import("../module/documents/actor.mjs");
 
 function effect(rounds, damage = "1", extra = {}) {
   return {
-    isTemporary: true, duration: {}, getFlag: () => rounds,
+    isTemporary: true, duration: {},
+    getFlag: (scope, key) => scope === "hyp3e" && key === "remainingRounds" ? rounds : undefined,
     changes: damage ? [{ key: "system.tempPersistentDamage", value: damage }] : [], ...extra
   };
 }
